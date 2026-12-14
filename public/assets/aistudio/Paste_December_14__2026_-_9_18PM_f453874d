@@ -1,0 +1,1186 @@
+# SUPPORTFLOW AI
+## COMPLETE FULL-STACK SAAS APPLICATION — MASTER BUILD SPECIFICATION
+
+Act as a senior SaaS product architect, full-stack software engineer, AI engineer, database architect, security engineer, and professional UI/UX designer.
+
+Your task is to design and build a complete, functional, premium SaaS application named **SupportFlow AI**.
+
+This is a serious portfolio project demonstrating professional AI chatbot development, customer support automation, CRM systems, and business process automation.
+
+IMPORTANT: This is a new project. Build the complete application, including frontend, backend, database, AI integration, authentication, and all required functionality.
+
+Do not create a static website or a frontend-only prototype.
+
+Every major feature must work.
+
+==================================================
+1. PRODUCT DEFINITION
+==================================================
+
+Product Name: SupportFlow AI
+
+Product Category: AI Customer Support & Business Automation SaaS
+
+Core Purpose:
+
+SupportFlow AI allows businesses to deploy their own AI-powered customer support assistant.
+
+Businesses can configure an AI assistant using their own business information, FAQs, products, services, policies, and instructions.
+
+The assistant can answer customer questions, capture leads, qualify inquiries, create support tickets, suggest solutions, and transfer complex cases to human agents.
+
+Target customers:
+- E-commerce businesses.
+- SaaS companies.
+- Digital agencies.
+- Service businesses.
+- Online businesses.
+- Small and medium-sized businesses.
+
+Target geographical markets:
+- United States.
+- United Kingdom.
+- Canada.
+- Australia.
+- Other international markets.
+
+This is a TEXT-BASED customer support platform.
+
+Do not build a voice receptionist or telephone calling system. That belongs to a separate product.
+
+==================================================
+2. TECHNOLOGY AND ARCHITECTURE
+==================================================
+
+Use a modern full-stack architecture compatible with Google AI Studio Build mode.
+
+Preferred technologies:
+
+Frontend:
+- React.
+- TypeScript.
+- Tailwind CSS.
+- Modern reusable UI components.
+- Lucide icons.
+
+Backend:
+- Node.js.
+- TypeScript.
+- Secure API routes.
+- Server-side Gemini integration.
+
+AI:
+- Google Gemini API.
+
+Database:
+- Use a properly integrated persistent database.
+- Prefer Firebase Authentication and Firestore if supported by the current environment.
+- Otherwise select a compatible persistent database and explain the choice.
+
+Additional requirements:
+- Environment variables.
+- Server-side validation.
+- Secure authentication.
+- Database indexes where appropriate.
+- Reusable service layers.
+- Centralized error handling.
+- Responsive frontend.
+
+Do not place API keys in frontend code.
+
+Environment variables:
+
+GEMINI_API_KEY=
+GEMINI_MODEL=
+
+Create a complete .env.example file containing variable names only.
+
+Preserve configurable model selection.
+
+==================================================
+3. BRAND IDENTITY AND VISUAL DESIGN
+==================================================
+
+Create a premium and professional SaaS design.
+
+Brand personality:
+- Intelligent.
+- Reliable.
+- Professional.
+- Modern.
+- Business-oriented.
+- Trustworthy.
+
+Visual direction:
+- Premium SaaS dashboard.
+- Clean layouts.
+- Modern typography.
+- Balanced whitespace.
+- Consistent border radius.
+- Subtle shadows.
+- Professional icons.
+- Elegant charts.
+- Smooth micro-interactions.
+- Light and dark themes.
+
+Use a sophisticated color system:
+- Deep navy as a primary brand color.
+- Blue or violet as an accent.
+- Neutral backgrounds.
+- Clear success, warning, and error states.
+
+Do not:
+- Use excessive gradients.
+- Use random illustrations.
+- Use oversized headings everywhere.
+- Generate generic AI-looking text.
+- Add unnecessary animations.
+- Use fake customer logos.
+- Invent customer testimonials.
+- Display fake business statistics.
+
+The design must be consistent across every page.
+
+==================================================
+4. PUBLIC MARKETING WEBSITE
+==================================================
+
+Build the following public pages:
+
+1. Home
+2. Features
+3. Solutions
+4. How It Works
+5. Pricing
+6. Contact
+7. Login
+8. Register
+
+HOME PAGE:
+
+Hero section:
+- Clear headline explaining AI-powered customer support.
+- Short supporting description.
+- Primary CTA: Start Free Trial.
+- Secondary CTA: Explore Demo.
+- Professional dashboard or product preview.
+
+Suggested headline:
+
+"Customer Support That Works Smarter."
+
+Supporting text:
+
+"Automate customer conversations, capture leads, and manage your support operations with one intelligent AI platform."
+
+Other homepage sections:
+
+A. Problem and Solution
+Explain common customer support problems and how SupportFlow AI solves them.
+
+B. Main Features
+- AI customer support.
+- Knowledge base.
+- Customer inbox.
+- Lead management.
+- Support tickets.
+- Workflow automation.
+- Analytics.
+- Website chat widget.
+
+C. How It Works
+Step 1: Create your workspace.
+Step 2: Add business knowledge.
+Step 3: Configure your AI assistant.
+Step 4: Install your website widget.
+Step 5: Manage conversations and leads.
+
+D. Use Cases
+Show relevant examples for e-commerce, SaaS, agencies, and service businesses.
+
+E. Product Preview
+Display realistic product interface screenshots or genuine application previews.
+
+F. Pricing Preview
+
+G. FAQ
+
+H. Final CTA
+
+All navigation links and CTA buttons must work.
+
+==================================================
+5. AUTHENTICATION SYSTEM
+==================================================
+
+Implement:
+
+- User registration.
+- Login.
+- Logout.
+- Password reset.
+- Session persistence.
+- Protected routes.
+- User profile.
+- Workspace creation.
+
+Registration fields:
+- Full name.
+- Business email.
+- Password.
+- Business name.
+
+After registration:
+- Create the user account.
+- Create a workspace.
+- Assign the user as workspace owner.
+- Redirect to onboarding.
+
+Implement secure password handling and server-side authorization.
+
+Never store plain-text passwords.
+
+==================================================
+6. BUSINESS ONBOARDING
+==================================================
+
+Create a guided onboarding wizard.
+
+STEP 1: Business Information
+
+Fields:
+- Business name.
+- Business type.
+- Website URL.
+- Business description.
+- Industry.
+- Business email.
+- Country.
+
+STEP 2: Customer Support Information
+
+Fields:
+- Main customer support topics.
+- Products or services.
+- Business policies.
+- Working hours.
+- Contact information.
+
+STEP 3: AI Assistant Configuration
+
+Fields:
+- Assistant name.
+- Assistant personality.
+- Default language.
+- Response tone.
+- Welcome message.
+- Escalation instructions.
+
+STEP 4: Knowledge Base Setup
+
+Allow users to:
+- Add FAQs manually.
+- Add business information.
+- Add product information.
+- Add policies.
+- Upload supported documents.
+
+STEP 5: Widget Configuration
+
+Allow users to configure:
+- Widget color.
+- Welcome message.
+- Assistant name.
+- Position.
+- Branding.
+
+Show a completion screen and take the user to the dashboard.
+
+Allow onboarding to be resumed later.
+
+==================================================
+7. MAIN DASHBOARD
+==================================================
+
+Create a professional workspace dashboard.
+
+Sidebar navigation:
+
+- Overview
+- Inbox
+- Customers
+- Leads
+- Support Tickets
+- Knowledge Base
+- Automations
+- AI Assistant
+- Website Widget
+- Analytics
+- Team
+- Settings
+
+Dashboard overview:
+
+Display:
+- Total conversations.
+- Open conversations.
+- Resolved conversations.
+- AI-handled conversations.
+- Human handoffs.
+- Total leads.
+- Open support tickets.
+- Average response time.
+
+Add:
+- Conversation activity chart.
+- Conversation status chart.
+- Recent conversations.
+- Recent leads.
+- Recent support tickets.
+- Quick action buttons.
+
+Every metric must come from real database records.
+
+When there is no data, show useful empty states rather than fake statistics.
+
+==================================================
+8. AI CUSTOMER SUPPORT ENGINE
+==================================================
+
+Integrate Gemini API through the backend.
+
+The AI assistant is the core of the platform.
+
+It must:
+
+1. Understand customer questions.
+2. Answer using the business knowledge base.
+3. Follow workspace-specific instructions.
+4. Maintain relevant conversation context.
+5. Respond in natural professional language.
+6. Identify when information is missing.
+7. Avoid inventing business policies or prices.
+8. Ask clarifying questions when needed.
+9. Recognize customer complaints.
+10. Identify potential sales inquiries.
+11. Offer human support when necessary.
+
+LANGUAGE SUPPORT:
+
+Support:
+- English.
+- Spanish.
+- French.
+- German.
+
+English is the default language.
+
+Allow the assistant to respond in the customer's language when supported.
+
+Do not include Urdu or Arabic in the initial version.
+
+AI SYSTEM INSTRUCTIONS:
+
+Each business must have its own independent AI configuration.
+
+The AI must never use another business's knowledge base.
+
+If an answer is unavailable, the assistant must clearly say that it does not have enough information and offer human assistance.
+
+Do not fabricate product availability, delivery times, refunds, prices, or company policies.
+
+RESPONSE SPEED:
+
+- Use Gemini streaming where supported.
+- Display generated text progressively.
+- Limit unnecessary conversation history.
+- Use appropriate context management.
+- Avoid duplicate API calls.
+- Handle API failures gracefully.
+- Show clear loading and retry states.
+
+Do not display fabricated streaming text.
+
+==================================================
+9. KNOWLEDGE BASE MANAGEMENT
+==================================================
+
+Create a dedicated knowledge base module.
+
+Allow business owners to create, edit, search, and delete knowledge entries.
+
+Knowledge types:
+
+- FAQs.
+- Business information.
+- Products.
+- Services.
+- Pricing.
+- Refund policies.
+- Shipping policies.
+- Terms and conditions.
+- General support information.
+
+Each entry should have:
+- Title.
+- Category.
+- Content.
+- Status.
+- Created date.
+- Updated date.
+
+DOCUMENT UPLOAD:
+
+Support appropriate document uploads where the selected AI and backend architecture allow it.
+
+Requirements:
+- File validation.
+- File size limits.
+- Safe storage.
+- Document processing.
+- Clear upload status.
+- Error handling.
+
+The assistant must use the correct business's approved knowledge.
+
+If a document cannot be processed, clearly explain why.
+
+==================================================
+10. CUSTOMER INBOX
+==================================================
+
+Build a fully functional support inbox.
+
+Layout:
+
+LEFT PANEL:
+- Conversation list.
+- Customer name.
+- Last message.
+- Last activity.
+- Status.
+- Search.
+- Filters.
+
+CENTER PANEL:
+- Conversation messages.
+- Message timestamps.
+- Customer messages.
+- AI messages.
+- Human agent messages.
+- Reply composer.
+
+RIGHT PANEL:
+- Customer profile.
+- Email.
+- Phone if provided.
+- Customer history.
+- Associated leads.
+- Associated tickets.
+- Internal notes.
+
+CONVERSATION FEATURES:
+
+- Open conversation.
+- Reply to customer.
+- Assign agent.
+- Mark as resolved.
+- Reopen conversation.
+- Add internal notes.
+- Search conversations.
+- Filter by status.
+- Filter by assigned agent.
+- View conversation history.
+
+AI CONTROL:
+
+Support two modes:
+
+AI MODE:
+The assistant handles customer conversations.
+
+HUMAN MODE:
+A human agent takes over.
+
+When a human agent takes over, the AI must stop automatically replying until AI mode is explicitly restored.
+
+Never send internal notes to customers.
+
+==================================================
+11. CUSTOMER MANAGEMENT / CRM
+==================================================
+
+Create a customer management module.
+
+Customer fields:
+
+- Customer name.
+- Email.
+- Phone.
+- Company.
+- Source.
+- First interaction.
+- Last interaction.
+- Total conversations.
+- Customer notes.
+
+Features:
+- Customer list.
+- Search.
+- Filters.
+- Customer details.
+- Conversation history.
+- Customer notes.
+- Edit customer details.
+- CSV export.
+
+Prevent duplicate customer records when the same verified email is used within the same workspace.
+
+Do not merge records across workspaces.
+
+==================================================
+12. LEAD MANAGEMENT
+==================================================
+
+Create a dedicated lead management module.
+
+Automatically identify potential leads from conversations when appropriate.
+
+Lead fields:
+
+- Name.
+- Email.
+- Phone.
+- Company.
+- Inquiry.
+- Product or service of interest.
+- Lead source.
+- Qualification status.
+- Created date.
+
+Lead statuses:
+
+- New.
+- Contacted.
+- Qualified.
+- Converted.
+- Lost.
+
+Features:
+- Lead list.
+- Search.
+- Filters.
+- Lead details.
+- Status updates.
+- Internal notes.
+- Conversation association.
+- CSV export.
+
+Only save customer-provided or verified information.
+
+Never invent email addresses or phone numbers.
+
+==================================================
+13. SUPPORT TICKET SYSTEM
+==================================================
+
+Build a functional ticket management system.
+
+Customers can request support through the chatbot.
+
+The AI should identify when a ticket is appropriate.
+
+Ticket fields:
+- Ticket ID.
+- Customer.
+- Subject.
+- Description.
+- Priority.
+- Status.
+- Assigned agent.
+- Created date.
+- Updated date.
+
+Priority:
+- Low.
+- Normal.
+- High.
+- Urgent.
+
+Status:
+- Open.
+- In Progress.
+- Waiting for Customer.
+- Resolved.
+- Closed.
+
+Features:
+- Create ticket.
+- Assign ticket.
+- Change priority.
+- Add internal notes.
+- Update status.
+- Search tickets.
+- Filter tickets.
+- View ticket history.
+
+==================================================
+14. AUTOMATION ENGINE
+==================================================
+
+Build a real, basic rule-based automation engine.
+
+Users must be able to create and manage automation rules.
+
+Automation structure:
+
+TRIGGER → CONDITION → ACTION
+
+Example 1:
+
+Trigger:
+New lead created.
+
+Action:
+Create CRM record and notify workspace owner.
+
+Example 2:
+
+Trigger:
+Customer requests human support.
+
+Action:
+Create escalation event and notify assigned support team.
+
+Example 3:
+
+Trigger:
+New support ticket created.
+
+Action:
+Assign the ticket based on configured rules.
+
+Example 4:
+
+Trigger:
+Conversation resolved.
+
+Action:
+Update conversation status and record resolution time.
+
+Example 5:
+
+Trigger:
+New customer inquiry.
+
+Action:
+Create or update customer record.
+
+Automation management:
+
+- Create rule.
+- Edit rule.
+- Enable or disable rule.
+- View execution history.
+- View execution status.
+- Display errors.
+
+Do not show an automation as successful unless the action actually completed.
+
+Prevent duplicate executions where practical.
+
+==================================================
+15. AI ASSISTANT SETTINGS
+==================================================
+
+Create a dedicated AI configuration page.
+
+Settings:
+
+- Assistant name.
+- Personality.
+- Response tone.
+- Welcome message.
+- Business instructions.
+- Default language.
+- Supported languages.
+- Human escalation rules.
+- Response length preference.
+- Knowledge source configuration.
+
+Provide a test chat panel.
+
+The business owner should be able to test the assistant before publishing it.
+
+Test conversations must be clearly separated from real customer conversations.
+
+==================================================
+16. WEBSITE CHAT WIDGET
+==================================================
+
+Create a real embeddable customer support widget.
+
+Every workspace must receive its own unique public widget identifier.
+
+Example installation code:
+
+<script
+  src="https://YOUR-DOMAIN/widget.js"
+  data-widget-id="PUBLIC_WIDGET_ID">
+</script>
+
+Widget functionality:
+
+- Floating chat button.
+- Expandable chat window.
+- Business branding.
+- Assistant welcome message.
+- Text messaging.
+- Typing indicators.
+- Conversation history during the active session.
+- Customer information collection.
+- Mobile-responsive layout.
+- Language selection.
+- Error states.
+- Human support request.
+
+Widget settings:
+
+- Primary color.
+- Position.
+- Assistant name.
+- Welcome message.
+- Button appearance.
+- Business logo.
+
+SECURITY:
+
+- Never expose Gemini API credentials.
+- Never expose private database credentials.
+- Validate public widget identifiers.
+- Apply rate limits.
+- Validate incoming messages.
+- Enforce workspace-specific data access.
+
+Provide:
+- Installation instructions.
+- Copy embed code button.
+- Live widget preview.
+- Widget status.
+
+The widget must work on an external website, not only inside the dashboard.
+
+==================================================
+17. TEAM MANAGEMENT
+==================================================
+
+Allow workspace owners to invite support agents.
+
+Roles:
+
+OWNER:
+- Full workspace access.
+- Billing and settings.
+- Team management.
+
+ADMIN:
+- Manage conversations.
+- Customers.
+- Leads.
+- Knowledge base.
+- Automation.
+
+AGENT:
+- View assigned conversations.
+- Reply to customers.
+- Manage permitted tickets.
+- Add internal notes.
+
+Enforce permissions on the backend.
+
+Do not rely on frontend visibility alone for security.
+
+==================================================
+18. ANALYTICS AND REPORTS
+==================================================
+
+Create an analytics dashboard.
+
+Metrics:
+
+- Total conversations.
+- AI-handled conversations.
+- Human-handled conversations.
+- Human handoff rate.
+- Resolution rate.
+- Average response time.
+- Average resolution time.
+- Leads generated.
+- Support ticket volume.
+- Conversation trends.
+
+Filters:
+- Today.
+- Last 7 days.
+- Last 30 days.
+- Custom date range.
+
+Charts:
+- Conversation trends.
+- Conversation status.
+- AI versus human handling.
+- Lead generation trends.
+- Ticket status distribution.
+
+Use real data.
+
+Clearly show when insufficient data exists.
+
+Do not invent customer satisfaction ratings.
+
+==================================================
+19. NOTIFICATIONS
+==================================================
+
+Implement an in-app notification system.
+
+Notifications for:
+- New lead.
+- New support ticket.
+- Human escalation.
+- New team invitation.
+- Important automation failure.
+
+Features:
+- Notification list.
+- Read/unread status.
+- Mark as read.
+- Notification timestamps.
+
+Email notifications can be added through a configurable provider.
+
+If credentials are missing, show integration as unconfigured.
+
+Do not pretend emails were delivered.
+
+==================================================
+20. SUBSCRIPTION AND PRICING
+==================================================
+
+Create a pricing page with three plans.
+
+STARTER — $19/month
+
+- One workspace.
+- One AI assistant.
+- Basic knowledge base.
+- Limited conversations.
+- Basic lead capture.
+- Website widget.
+
+PROFESSIONAL — $49/month
+
+- One workspace.
+- Advanced AI assistant.
+- More conversations.
+- Customer CRM.
+- Support tickets.
+- Automation rules.
+- Analytics.
+
+BUSINESS — $99/month
+
+- Higher usage limits.
+- Multiple team members.
+- Advanced analytics.
+- Advanced automation.
+- Priority support.
+
+Include:
+- Monthly pricing.
+- Feature comparison.
+- Current plan display.
+- Trial status.
+- Usage limits.
+
+Do not implement fake payments.
+
+Real payment processing must only be enabled after payment provider credentials and server-side verification are configured.
+
+==================================================
+21. PLATFORM ADMIN PANEL
+==================================================
+
+Create a separate platform administration area.
+
+Platform admin features:
+
+- Total registered users.
+- Total workspaces.
+- Workspace list.
+- User list.
+- Subscription overview.
+- Usage overview.
+- Incoming demo requests.
+- Account status management.
+- Platform activity logs.
+
+Admin must be protected by server-side role authorization.
+
+Do not allow users to promote themselves to platform admin.
+
+==================================================
+22. CONTACT AND DEMO REQUEST SYSTEM
+==================================================
+
+Build a working public contact form.
+
+Fields:
+- Name.
+- Business name.
+- Business email.
+- Website.
+- Message.
+
+On submission:
+- Validate fields.
+- Store inquiry in database.
+- Prevent spam submissions.
+- Display a success message.
+- Make the inquiry visible in the platform admin panel.
+
+==================================================
+23. DATABASE DESIGN
+==================================================
+
+Create a proper relational or document database structure according to the selected database technology.
+
+Required logical entities:
+
+- Users.
+- Workspaces.
+- Workspace memberships.
+- Business settings.
+- AI assistant configurations.
+- Knowledge entries.
+- Documents.
+- Conversations.
+- Messages.
+- Customers.
+- Leads.
+- Support tickets.
+- Ticket messages.
+- Automation rules.
+- Automation execution logs.
+- Widget configurations.
+- Notifications.
+- Subscription records.
+- Demo requests.
+- Audit logs.
+
+Requirements:
+
+- Correct relationships.
+- Workspace ownership.
+- Timestamps.
+- Validation.
+- Appropriate indexes.
+- Unique constraints where needed.
+- Safe migrations.
+- Tenant isolation.
+
+IMPORTANT:
+
+Every workspace's data must be isolated.
+
+A user must never read or modify records belonging to another workspace without explicit authorization.
+
+All sensitive operations must be validated on the server.
+
+==================================================
+24. SECURITY AND RELIABILITY
+==================================================
+
+Implement:
+
+- Secure authentication.
+- Password hashing.
+- Session management.
+- Server-side authorization.
+- Workspace-level authorization.
+- Input validation.
+- Rate limiting.
+- Safe file uploads.
+- API error handling.
+- Secure secret management.
+- Audit logging.
+- Protection against unauthorized data access.
+- Protection against duplicate submissions.
+
+Do not return stack traces or secrets to the frontend.
+
+Do not log API keys or customer credentials.
+
+==================================================
+25. PERFORMANCE
+==================================================
+
+Optimize the application.
+
+Requirements:
+
+- Fast initial page load.
+- Efficient database queries.
+- Lazy loading where appropriate.
+- Gemini streaming.
+- Minimal unnecessary API requests.
+- Context window management.
+- Efficient component rendering.
+- Proper loading states.
+- Error recovery.
+- Pagination for large datasets.
+
+Measure important operations.
+
+Do not claim a specific response speed unless it has actually been measured.
+
+==================================================
+26. DEMO EXPERIENCE
+==================================================
+
+Create a clearly labeled demo workspace.
+
+The demo should demonstrate:
+
+- AI customer support.
+- Lead capture.
+- Customer inbox.
+- Support ticket creation.
+- Human handoff.
+- Knowledge base configuration.
+- Website widget.
+
+Use sample businesses and clearly label all sample information as DEMO DATA.
+
+Do not mix demo records with actual customer records.
+
+Provide a resettable demo environment.
+
+==================================================
+27. TESTING AND ACCEPTANCE CRITERIA
+==================================================
+
+Test the following workflows end to end:
+
+WORKFLOW 1:
+Register → Create workspace → Complete onboarding → Open dashboard.
+
+WORKFLOW 2:
+Add FAQs → Configure AI → Ask customer question → Receive Gemini answer.
+
+WORKFLOW 3:
+Customer starts conversation → AI responds → Lead information captured → Lead appears in CRM.
+
+WORKFLOW 4:
+Customer requests human help → AI stops replying → Agent receives conversation.
+
+WORKFLOW 5:
+Customer raises issue → Support ticket created → Agent updates ticket → Ticket resolved.
+
+WORKFLOW 6:
+Create automation rule → Trigger event → Action executes → Execution history records result.
+
+WORKFLOW 7:
+Create widget → Copy embed code → Install on external test website → Send customer message → Receive AI answer.
+
+WORKFLOW 8:
+Create two separate workspaces → Verify that neither can access the other's private information.
+
+WORKFLOW 9:
+Invite agent → Agent logs in → Verify role-specific permissions.
+
+WORKFLOW 10:
+Submit public demo request → Verify that it appears in platform admin.
+
+Fix all discovered errors.
+
+Do not declare a workflow complete until it has been tested.
+
+==================================================
+28. DEVELOPMENT PROCESS
+==================================================
+
+Build in the following phases:
+
+PHASE 1:
+Project architecture, design system, public website, authentication.
+
+PHASE 2:
+Business onboarding, workspace, database, dashboard.
+
+PHASE 3:
+Gemini integration, AI assistant, knowledge base.
+
+PHASE 4:
+Customer inbox, CRM, leads, support tickets.
+
+PHASE 5:
+Automation engine, team management, notifications.
+
+PHASE 6:
+Website embed widget and external integration testing.
+
+PHASE 7:
+Analytics, pricing, admin panel, demo system.
+
+PHASE 8:
+Security audit, performance optimization, end-to-end testing.
+
+Do not skip phases.
+
+Do not create non-functional placeholder pages.
+
+If a feature requires credentials, implement the integration structure and clearly identify the missing configuration.
+
+Do not remove working code when implementing new functionality.
+
+==================================================
+29. FINAL DELIVERY REQUIREMENTS
+==================================================
+
+Deliver:
+
+1. Complete public website.
+2. Complete authenticated dashboard.
+3. Complete backend.
+4. Database schema and migrations.
+5. Gemini AI integration.
+6. Knowledge base.
+7. Customer inbox.
+8. CRM.
+9. Lead management.
+10. Support ticket system.
+11. Automation engine.
+12. Team management.
+13. Website embed widget.
+14. Analytics.
+15. Platform admin panel.
+16. Secure authentication.
+17. Environment configuration.
+18. README.
+19. Setup instructions.
+20. Deployment instructions.
+
+FINAL INSTRUCTION:
+
+Start by designing the architecture and defining the database structure.
+
+Then build the application phase by phase.
+
+Prioritize functional correctness, security, maintainability, and premium UI quality.
+
+Do not stop after generating the frontend.
+
+Do not fabricate completed functionality.
+
+At the end, provide a detailed report of what works, what was tested, what needs external credentials, and what limitations remain.
