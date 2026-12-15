@@ -15,7 +15,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type {
   AiAssistantConfig,
   AppNotification,
@@ -28,8 +28,6 @@ import type {
   KnowledgeDocument,
   KnowledgeEntry,
   Lead,
-  PlanTier,
-  SubscriptionRecord,
   SupportTicket,
   TicketMessage,
   UserProfile,
@@ -37,7 +35,7 @@ import type {
   Workspace,
   WorkspaceMember,
 } from '../types/domain';
-import { PLAN_CATALOG, VALIDATION_LIMITS } from '../types/domain';
+import { VALIDATION_LIMITS } from '../types/domain';
 
 function toIso(val: unknown): string {
   if (val instanceof Timestamp) return val.toDate().toISOString();
@@ -153,7 +151,9 @@ export async function listFirestoreWorkspacesForUser(uid: string): Promise<Works
       // Collection group index may still be building; owned workspaces still work
     }
 
-    return Array.from(map.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return Array.from(map.values())
+      .filter((w) => !w.isDemo && !w.id.startsWith('ws_demo_'))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'workspaces');
   }
@@ -238,18 +238,6 @@ export async function createFirestoreWorkspace(params: {
       updatedAt: serverTimestamp(),
     });
 
-    const plan: PlanTier = params.isDemo ? 'professional' : 'starter';
-    const trialDate = Timestamp.fromDate(new Date(Date.now() + 14 * 24 * 60 * 60 * 1000));
-    subBatch.set(doc(db, 'workspaces', params.workspaceId, 'settings', 'subscription'), {
-      workspaceId: params.workspaceId,
-      plan,
-      status: 'trialing',
-      trialEndsAt: trialDate,
-      monthlyConversationLimit: PLAN_CATALOG[plan].monthlyConversationLimit,
-      conversationsUsed: 0,
-      updatedAt: serverTimestamp(),
-    });
-
     await subBatch.commit();
 
     const now = new Date().toISOString();
@@ -276,7 +264,6 @@ export async function loadFirestoreWorkspaceBundle(workspaceId: string): Promise
   business: BusinessSettings;
   ai: AiAssistantConfig;
   widget: WidgetConfig;
-  subscription: SubscriptionRecord;
   knowledgeEntries: KnowledgeEntry[];
   documents: KnowledgeDocument[];
   conversations: Conversation[];
@@ -289,6 +276,9 @@ export async function loadFirestoreWorkspaceBundle(workspaceId: string): Promise
   automationLogs: AutomationLog[];
   notifications: AppNotification[];
 } | null> {
+  if (!auth.currentUser || workspaceId.startsWith('ws_demo_')) {
+    return null;
+  }
   try {
     const wsSnap = await getDoc(doc(db, 'workspaces', workspaceId));
     if (!wsSnap.exists()) return null;
@@ -298,7 +288,6 @@ export async function loadFirestoreWorkspaceBundle(workspaceId: string): Promise
       bizSnap,
       aiSnap,
       wgtSnap,
-      subSnap,
       memSnap,
       kbSnap,
       docSnap,
@@ -313,7 +302,6 @@ export async function loadFirestoreWorkspaceBundle(workspaceId: string): Promise
       getDoc(doc(db, 'workspaces', workspaceId, 'settings', 'business')),
       getDoc(doc(db, 'workspaces', workspaceId, 'settings', 'ai')),
       getDoc(doc(db, 'workspaces', workspaceId, 'settings', 'widget')),
-      getDoc(doc(db, 'workspaces', workspaceId, 'settings', 'subscription')),
       getDocs(query(collection(db, 'workspaces', workspaceId, 'members'), limit(50))),
       getDocs(query(collection(db, 'workspaces', workspaceId, 'knowledgeEntries'), orderBy('updatedAt', 'desc'), limit(200))),
       getDocs(query(collection(db, 'workspaces', workspaceId, 'documents'), orderBy('createdAt', 'desc'), limit(50))),
@@ -388,17 +376,6 @@ export async function loadFirestoreWorkspaceBundle(workspaceId: string): Promise
       logoUrl: wgtData.logoUrl ? String(wgtData.logoUrl) : '',
       isEnabled: wgtData.isEnabled !== false,
       updatedAt: toIso(wgtData.updatedAt),
-    };
-
-    const subData = subSnap.exists() ? subSnap.data() : {};
-    const subscription: SubscriptionRecord = {
-      workspaceId,
-      plan: (subData.plan as PlanTier) || 'starter',
-      status: (subData.status as SubscriptionRecord['status']) || 'trialing',
-      trialEndsAt: subData.trialEndsAt ? toIso(subData.trialEndsAt) : undefined,
-      monthlyConversationLimit: Number(subData.monthlyConversationLimit || 500),
-      conversationsUsed: Number(subData.conversationsUsed || 0),
-      updatedAt: toIso(subData.updatedAt),
     };
 
     const conversations: Conversation[] = convSnap.docs.map((d) => {
@@ -510,7 +487,6 @@ export async function loadFirestoreWorkspaceBundle(workspaceId: string): Promise
       business,
       ai,
       widget,
-      subscription,
       knowledgeEntries: kbSnap.docs.map((d) => {
         const k = d.data();
         return {
@@ -626,6 +602,7 @@ export async function loadFirestoreWorkspaceBundle(workspaceId: string): Promise
       }),
     };
   } catch (err) {
+    if (workspaceId.startsWith('ws_demo_')) return null;
     handleFirestoreError(err, OperationType.GET, `workspaces/${workspaceId}`);
   }
 }
@@ -637,13 +614,24 @@ export async function saveFirestoreWorkspaceSettings(params: {
   ai?: AiAssistantConfig;
   widget?: WidgetConfig;
 }) {
+  if (!auth.currentUser || params.workspaceId.startsWith('ws_demo_')) return;
   try {
     const batch = writeBatch(db);
     if (params.workspacePatch) {
-      batch.update(doc(db, 'workspaces', params.workspaceId), {
-        ...params.workspacePatch,
+      const wsUpdate: Record<string, unknown> = {
         updatedAt: serverTimestamp(),
-      });
+      };
+      if (params.workspacePatch.name !== undefined) {
+        wsUpdate.name = cleanStr(params.workspacePatch.name, VALIDATION_LIMITS.NAME_MAX) || 'My Business';
+      }
+      if (params.workspacePatch.onboardingCompleted !== undefined) {
+        wsUpdate.onboardingCompleted = Boolean(params.workspacePatch.onboardingCompleted);
+      }
+      if (params.workspacePatch.onboardingStep !== undefined) {
+        const step = Number(params.workspacePatch.onboardingStep);
+        wsUpdate.onboardingStep = Number.isFinite(step) ? Math.min(6, Math.max(1, Math.round(step))) : 1;
+      }
+      batch.update(doc(db, 'workspaces', params.workspaceId), wsUpdate);
     }
     if (params.business) {
       const b = params.business;
@@ -699,50 +687,59 @@ export async function saveFirestoreWorkspaceSettings(params: {
     }
     await batch.commit();
   } catch (err) {
+    if (params.workspaceId.startsWith('ws_demo_')) return;
     handleFirestoreError(err, OperationType.WRITE, `workspaces/${params.workspaceId}/settings`);
   }
 }
 
 export async function saveFirestoreKnowledgeEntry(entry: KnowledgeEntry, isNew: boolean) {
+  if (!auth.currentUser || entry.workspaceId.startsWith('ws_demo_')) return;
   const path = `workspaces/${entry.workspaceId}/knowledgeEntries/${entry.id}`;
   try {
     const ref = doc(db, 'workspaces', entry.workspaceId, 'knowledgeEntries', entry.id);
-    if (isNew) {
-      await setDoc(ref, {
-        id: entry.id,
-        workspaceId: entry.workspaceId,
-        title: cleanStr(entry.title, 200),
-        category: entry.category,
-        content: cleanStr(entry.content, 15000),
-        status: entry.status,
-        createdBy: entry.createdBy || '',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(ref, {
-        title: cleanStr(entry.title, 200),
-        category: entry.category,
-        content: cleanStr(entry.content, 15000),
-        status: entry.status,
-        updatedAt: serverTimestamp(),
-      });
+    if (!isNew) {
+      const existing = await getDoc(ref);
+      if (existing.exists()) {
+        await updateDoc(ref, {
+          title: cleanStr(entry.title, 200),
+          category: entry.category,
+          content: cleanStr(entry.content, 15000),
+          status: entry.status,
+          updatedAt: serverTimestamp(),
+        });
+        return;
+      }
     }
+    await setDoc(ref, {
+      id: entry.id,
+      workspaceId: entry.workspaceId,
+      title: cleanStr(entry.title, 200),
+      category: entry.category,
+      content: cleanStr(entry.content, 15000),
+      status: entry.status,
+      createdBy: entry.createdBy || '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   } catch (err) {
+    if (entry.workspaceId.startsWith('ws_demo_')) return;
     handleFirestoreError(err, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
 export async function deleteFirestoreKnowledgeEntry(workspaceId: string, entryId: string) {
+  if (!auth.currentUser || workspaceId.startsWith('ws_demo_')) return;
   const path = `workspaces/${workspaceId}/knowledgeEntries/${entryId}`;
   try {
     await deleteDoc(doc(db, 'workspaces', workspaceId, 'knowledgeEntries', entryId));
   } catch (err) {
+    if (workspaceId.startsWith('ws_demo_')) return;
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
 export async function saveFirestoreDocument(docItem: KnowledgeDocument) {
+  if (!auth.currentUser || docItem.workspaceId.startsWith('ws_demo_')) return;
   const path = `workspaces/${docItem.workspaceId}/documents/${docItem.id}`;
   try {
     const payload: Record<string, unknown> = {
@@ -758,6 +755,251 @@ export async function saveFirestoreDocument(docItem: KnowledgeDocument) {
     if (docItem.errorMessage) payload.errorMessage = cleanStr(docItem.errorMessage, 500);
     await setDoc(doc(db, 'workspaces', docItem.workspaceId, 'documents', docItem.id), payload);
   } catch (err) {
+    if (docItem.workspaceId.startsWith('ws_demo_')) return;
     handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function saveFirestoreCustomer(customer: Customer) {
+  if (!auth.currentUser || customer.workspaceId.startsWith('ws_demo_')) return;
+  try {
+    const ref = doc(db, 'workspaces', customer.workspaceId, 'customers', customer.id);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        name: cleanStr(customer.name, 120) || 'Customer',
+        totalConversations: Math.max(0, Math.floor(Number(customer.totalConversations || 0))),
+        updatedAt: serverTimestamp(),
+      };
+      if (customer.email !== undefined) updatePayload.email = cleanStr(customer.email, 200);
+      if (customer.phone !== undefined) updatePayload.phone = cleanStr(customer.phone, 50);
+      if (customer.company !== undefined) updatePayload.company = cleanStr(customer.company, 120);
+      if (customer.notes !== undefined) updatePayload.notes = cleanStr(customer.notes, 4000);
+      await updateDoc(ref, updatePayload);
+      return;
+    }
+    const createPayload: Record<string, unknown> = {
+      id: customer.id,
+      workspaceId: customer.workspaceId,
+      name: cleanStr(customer.name, 120) || 'Customer',
+      source: cleanStr(customer.source, 60) || 'Manual Entry',
+      totalConversations: Math.max(0, Math.floor(Number(customer.totalConversations || 0))),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (customer.email) createPayload.email = cleanStr(customer.email, 200);
+    if (customer.phone) createPayload.phone = cleanStr(customer.phone, 50);
+    if (customer.company) createPayload.company = cleanStr(customer.company, 120);
+    if (customer.notes) createPayload.notes = cleanStr(customer.notes, 4000);
+    await setDoc(ref, createPayload);
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
+export async function saveFirestoreLead(lead: Lead) {
+  if (!auth.currentUser || lead.workspaceId.startsWith('ws_demo_')) return;
+  try {
+    const ref = doc(db, 'workspaces', lead.workspaceId, 'leads', lead.id);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        name: cleanStr(lead.name, 120) || 'Lead',
+        inquiry: cleanStr(lead.inquiry, 2000) || 'Inquiry',
+        status: lead.status,
+        updatedAt: serverTimestamp(),
+      };
+      if (lead.email !== undefined) updatePayload.email = cleanStr(lead.email, 200);
+      if (lead.phone !== undefined) updatePayload.phone = cleanStr(lead.phone, 50);
+      if (lead.company !== undefined) updatePayload.company = cleanStr(lead.company, 120);
+      if (lead.productInterest !== undefined) updatePayload.productInterest = cleanStr(lead.productInterest, 200);
+      if (lead.notes !== undefined) updatePayload.notes = cleanStr(lead.notes, 3000);
+      await updateDoc(ref, updatePayload);
+      return;
+    }
+    const createPayload: Record<string, unknown> = {
+      id: lead.id,
+      workspaceId: lead.workspaceId,
+      name: cleanStr(lead.name, 120) || 'Lead',
+      inquiry: cleanStr(lead.inquiry, 2000) || 'Inquiry',
+      source: cleanStr(lead.source, 60) || 'Manual',
+      status: lead.status,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (lead.conversationId) createPayload.conversationId = lead.conversationId;
+    if (lead.customerId) createPayload.customerId = lead.customerId;
+    if (lead.email) createPayload.email = cleanStr(lead.email, 200);
+    if (lead.phone) createPayload.phone = cleanStr(lead.phone, 50);
+    if (lead.company) createPayload.company = cleanStr(lead.company, 120);
+    if (lead.productInterest) createPayload.productInterest = cleanStr(lead.productInterest, 200);
+    if (lead.notes) createPayload.notes = cleanStr(lead.notes, 3000);
+    await setDoc(ref, createPayload);
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
+export async function saveFirestoreTicket(ticket: SupportTicket) {
+  if (!auth.currentUser || ticket.workspaceId.startsWith('ws_demo_')) return;
+  try {
+    const ref = doc(db, 'workspaces', ticket.workspaceId, 'tickets', ticket.id);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        subject: cleanStr(ticket.subject, 200) || 'Support Ticket',
+        description: cleanStr(ticket.description, 4000) || 'Support Ticket',
+        priority: ticket.priority,
+        status: ticket.status,
+        assignedAgentId: cleanStr(ticket.assignedAgentId, 128),
+        assignedAgentName: cleanStr(ticket.assignedAgentName, 120),
+        updatedAt: serverTimestamp(),
+      };
+      await updateDoc(ref, updatePayload);
+      return;
+    }
+    const createPayload: Record<string, unknown> = {
+      id: ticket.id,
+      workspaceId: ticket.workspaceId,
+      ticketNumber: cleanStr(ticket.ticketNumber, 30) || 'SF-1001',
+      customerName: cleanStr(ticket.customerName, 120) || 'Customer',
+      subject: cleanStr(ticket.subject, 200) || 'Support Ticket',
+      description: cleanStr(ticket.description, 4000) || 'Support Ticket',
+      priority: ticket.priority,
+      status: ticket.status,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (ticket.conversationId) createPayload.conversationId = ticket.conversationId;
+    if (ticket.customerId) createPayload.customerId = ticket.customerId;
+    if (ticket.customerEmail) createPayload.customerEmail = cleanStr(ticket.customerEmail, 200);
+    if (ticket.assignedAgentId) createPayload.assignedAgentId = ticket.assignedAgentId;
+    if (ticket.assignedAgentName) createPayload.assignedAgentName = cleanStr(ticket.assignedAgentName, 120);
+    await setDoc(ref, createPayload);
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
+export async function saveFirestoreTicketMessage(msg: TicketMessage) {
+  if (!auth.currentUser || msg.workspaceId.startsWith('ws_demo_')) return;
+  try {
+    await setDoc(doc(db, 'workspaces', msg.workspaceId, 'tickets', msg.ticketId, 'messages', msg.id), {
+      id: msg.id,
+      ticketId: msg.ticketId,
+      workspaceId: msg.workspaceId,
+      authorName: cleanStr(msg.authorName, 120) || 'Agent',
+      isInternal: Boolean(msg.isInternal),
+      content: cleanStr(msg.content, 4000),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
+export async function saveFirestoreConversation(conv: Conversation) {
+  if (!auth.currentUser || conv.workspaceId.startsWith('ws_demo_')) return;
+  try {
+    const ref = doc(db, 'workspaces', conv.workspaceId, 'conversations', conv.id);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        mode: conv.mode,
+        status: conv.status,
+        lastMessage: cleanStr(conv.lastMessage, 1000),
+        language: cleanStr(conv.language, 40) || 'English',
+        assignedAgentId: cleanStr(conv.assignedAgentId, 128),
+        assignedAgentName: cleanStr(conv.assignedAgentName, 120),
+        updatedAt: serverTimestamp(),
+      };
+      if (conv.customerId) updatePayload.customerId = conv.customerId;
+      await updateDoc(ref, updatePayload);
+      return;
+    }
+    const createPayload: Record<string, unknown> = {
+      id: conv.id,
+      workspaceId: conv.workspaceId,
+      customerName: cleanStr(conv.customerName, 120) || 'Customer',
+      channel: conv.channel,
+      mode: conv.mode,
+      status: conv.status,
+      lastMessage: cleanStr(conv.lastMessage, 1000),
+      language: cleanStr(conv.language, 40) || 'English',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (conv.customerId) createPayload.customerId = conv.customerId;
+    if (conv.customerEmail) createPayload.customerEmail = cleanStr(conv.customerEmail, 200);
+    if (conv.assignedAgentId) createPayload.assignedAgentId = conv.assignedAgentId;
+    if (conv.assignedAgentName) createPayload.assignedAgentName = cleanStr(conv.assignedAgentName, 120);
+    await setDoc(ref, createPayload);
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
+export async function saveFirestoreChatMessage(msg: ChatMessage) {
+  if (!auth.currentUser || msg.workspaceId.startsWith('ws_demo_')) return;
+  try {
+    await setDoc(doc(db, 'workspaces', msg.workspaceId, 'conversations', msg.conversationId, 'messages', msg.id), {
+      id: msg.id,
+      conversationId: msg.conversationId,
+      workspaceId: msg.workspaceId,
+      senderType: msg.senderType,
+      senderName: cleanStr(msg.senderName, 120) || 'Participant',
+      content: cleanStr(msg.content, 8000),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
+export async function saveFirestoreAutomationRule(rule: AutomationRule) {
+  if (!auth.currentUser || rule.workspaceId.startsWith('ws_demo_')) return;
+  try {
+    const ref = doc(db, 'workspaces', rule.workspaceId, 'automationRules', rule.id);
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        name: cleanStr(rule.name, 120) || 'Automation Rule',
+        trigger: rule.trigger,
+        conditionField: cleanStr(rule.conditionField, 80),
+        conditionOperator: rule.conditionOperator,
+        conditionValue: cleanStr(rule.conditionValue, 200),
+        action: rule.action,
+        actionTarget: cleanStr(rule.actionTarget, 128),
+        enabled: Boolean(rule.enabled),
+        updatedAt: serverTimestamp(),
+      });
+      return;
+    }
+    const createPayload: Record<string, unknown> = {
+      id: rule.id,
+      workspaceId: rule.workspaceId,
+      name: cleanStr(rule.name, 120) || 'Automation Rule',
+      trigger: rule.trigger,
+      conditionOperator: rule.conditionOperator,
+      action: rule.action,
+      enabled: Boolean(rule.enabled),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (rule.conditionField) createPayload.conditionField = cleanStr(rule.conditionField, 80);
+    if (rule.conditionValue) createPayload.conditionValue = cleanStr(rule.conditionValue, 200);
+    if (rule.actionTarget) createPayload.actionTarget = cleanStr(rule.actionTarget, 128);
+    await setDoc(ref, createPayload);
+  } catch {
+    // Non-fatal background sync
+  }
+}
+
+export async function deleteFirestoreAutomationRule(workspaceId: string, ruleId: string) {
+  if (!auth.currentUser || workspaceId.startsWith('ws_demo_')) return;
+  try {
+    await deleteDoc(doc(db, 'workspaces', workspaceId, 'automationRules', ruleId));
+  } catch {
+    // Non-fatal background sync
   }
 }

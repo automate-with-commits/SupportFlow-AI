@@ -2,13 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { Lock, Plus, Search, Send, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
-import type { SupportTicket, TicketPriority, TicketStatus } from '../../types/domain';
+import { saveFirestoreTicket, saveFirestoreTicketMessage } from '../../lib/firestoreWorkspace';
+import type { SupportTicket, TicketMessage, TicketPriority, TicketStatus } from '../../types/domain';
 
 const PRIORITIES: TicketPriority[] = ['Low', 'Normal', 'High', 'Urgent'];
 const STATUSES: TicketStatus[] = ['Open', 'In Progress', 'Waiting for Customer', 'Resolved', 'Closed'];
 
 export function TicketsPage() {
-  const { bundle, refreshActiveWorkspace } = useAuth();
+  const { user, bundle, refreshActiveWorkspace } = useAuth();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | TicketStatus>('ALL');
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | TicketPriority>('ALL');
@@ -72,10 +73,23 @@ export function TicketsPage() {
     setBusy(true);
     setError('');
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/tickets/${ticketId}`, {
+      const res = await apiFetch<{ updatedAt: string }>(`/api/workspaces/${bundle.workspace.id}/tickets/${ticketId}`, {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        const existingTicket = bundle.tickets.find((t) => t.id === ticketId);
+        if (existingTicket) {
+          await saveFirestoreTicket({
+            ...existingTicket,
+            status: patch.status ?? existingTicket.status,
+            priority: patch.priority ?? existingTicket.priority,
+            assignedAgentId: patch.assignedAgentId !== undefined ? patch.assignedAgentId || undefined : existingTicket.assignedAgentId,
+            assignedAgentName: patch.assignedAgentName !== undefined ? patch.assignedAgentName || undefined : existingTicket.assignedAgentName,
+            updatedAt: res.updatedAt || new Date().toISOString(),
+          });
+        }
+      }
       await refreshActiveWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update ticket.');
@@ -100,6 +114,9 @@ export function TicketsPage() {
           priority,
         }),
       });
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreTicket(created);
+      }
       setCustomerName('');
       setCustomerEmail('');
       setSubject('');
@@ -121,13 +138,19 @@ export function TicketsPage() {
     setBusy(true);
     setError('');
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/tickets/${activeTicket.id}/messages`, {
-        method: 'POST',
-        body: JSON.stringify({
-          content: replyText.trim(),
-          isInternal,
-        }),
-      });
+      const createdMsg = await apiFetch<TicketMessage>(
+        `/api/workspaces/${bundle.workspace.id}/tickets/${activeTicket.id}/messages`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            content: replyText.trim(),
+            isInternal,
+          }),
+        },
+      );
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreTicketMessage(createdMsg);
+      }
       setReplyText('');
       await refreshActiveWorkspace();
     } catch (err) {

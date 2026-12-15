@@ -1,15 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CreditCard, Lock, Mail, Plus, ShieldAlert, Trash2, UserPlus } from 'lucide-react';
+import { Lock, Mail, Plus, ShieldAlert, Trash2, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { saveFirestoreWorkspaceSettings } from '../../lib/firestoreWorkspace';
-import { PLAN_CATALOG, type BusinessSettings, type PlanTier, type UserRole } from '../../types/domain';
+import type { BusinessSettings, UserRole } from '../../types/domain';
 
 interface IntegrationStatus {
   geminiConfigured: boolean;
   geminiModel: string;
   emailConfigured: boolean;
-  stripeConfigured: boolean;
 }
 
 export function TeamPage() {
@@ -205,7 +204,6 @@ export function TeamPage() {
                         onChange={(e) => updateMemberRole(m.uid, e.target.value as UserRole)}
                         className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-semibold"
                       >
-                        <option value="OWNER">OWNER</option>
                         <option value="ADMIN">ADMIN</option>
                         <option value="AGENT">AGENT</option>
                       </select>
@@ -241,7 +239,6 @@ export function SettingsPage() {
 
   const [savingBiz, setSavingBiz] = useState(false);
   const [savingPw, setSavingPw] = useState(false);
-  const [subNotice, setSubNotice] = useState('');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
@@ -254,7 +251,6 @@ export function SettingsPage() {
 
   if (!bundle || !user || !biz) return null;
   const canEditSettings = bundle.role === 'OWNER' || bundle.role === 'ADMIN';
-  const isOwner = bundle.role === 'OWNER';
 
   const saveBusiness = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -307,32 +303,12 @@ export function SettingsPage() {
     }
   };
 
-  const handlePlanChange = async (plan: PlanTier) => {
-    setSubNotice('');
-    setError('');
-    try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/subscription`, {
-        method: 'PUT',
-        body: JSON.stringify({ plan }),
-      });
-      await refreshActiveWorkspace();
-      setSubNotice(`Subscription updated to ${PLAN_CATALOG[plan].name}.`);
-    } catch (err) {
-      setSubNotice(err instanceof Error ? err.message : 'Billing change could not be processed.');
-    }
-  };
-
-  const usagePct = Math.min(
-    100,
-    Math.round((bundle.subscription.conversationsUsed / Math.max(1, bundle.subscription.monthlyConversationLimit)) * 100),
-  );
-
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Workspace Settings & Billing</h1>
+        <h1 className="text-2xl font-bold tracking-tight">Workspace Settings</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Update business profile details, security settings, integration status, and subscription usage.
+          Update business profile details, account security settings, and external service configuration.
         </p>
       </div>
 
@@ -433,82 +409,6 @@ export function SettingsPage() {
         )}
       </form>
 
-      {/* Subscription & Usage */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-3 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h2 className="text-base font-bold flex items-center gap-2">
-              <CreditCard className="w-4 h-4 text-blue-600" />
-              Subscription & Usage
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Current Plan: {PLAN_CATALOG[bundle.subscription.plan].name} ({bundle.subscription.status})
-              {bundle.subscription.trialEndsAt
-                ? ` · Trial ends ${new Date(bundle.subscription.trialEndsAt).toLocaleDateString()}`
-                : ''}
-            </p>
-          </div>
-          <div className="text-xs font-mono tabular-nums">
-            {bundle.subscription.conversationsUsed} / {bundle.subscription.monthlyConversationLimit} monthly conversations ({usagePct}%)
-          </div>
-        </div>
-
-        <div className="h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
-          <div className="h-full bg-blue-600" style={{ width: `${usagePct}%` }} />
-        </div>
-
-        {subNotice && (
-          <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200">
-            {subNotice}
-          </div>
-        )}
-
-        <div className="grid md:grid-cols-3 gap-4">
-          {(['starter', 'professional', 'business'] as PlanTier[]).map((tier) => {
-            const p = PLAN_CATALOG[tier];
-            const active = bundle.subscription.plan === tier;
-            return (
-              <div
-                key={tier}
-                className={`p-4 rounded-xl border flex flex-col justify-between space-y-4 ${
-                  active
-                    ? 'border-blue-600 bg-blue-50/40 dark:bg-blue-950/20'
-                    : 'border-slate-200 dark:border-slate-800'
-                }`}
-              >
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm">{p.name}</span>
-                    <span className="font-bold tabular-nums">${p.priceMonthly}/mo</span>
-                  </div>
-                  <p className="text-xs text-slate-500">{p.audience}</p>
-                  <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300 pt-1">
-                    {p.features.slice(0, 4).map((f) => (
-                      <li key={f} className="flex items-start gap-1.5">
-                        <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                        <span>{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <button
-                  type="button"
-                  disabled={active || !isOwner}
-                  onClick={() => handlePlanChange(tier)}
-                  className={`w-full py-2 rounded-lg text-xs font-semibold cursor-pointer ${
-                    active
-                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 cursor-default'
-                      : 'bg-slate-900 dark:bg-blue-600 text-white disabled:opacity-40'
-                  }`}
-                >
-                  {active ? 'Current Plan' : isOwner ? `Select ${p.name}` : 'Owner Required'}
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Security & Integration Status */}
       <div className="grid lg:grid-cols-2 gap-6">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
@@ -570,12 +470,6 @@ export function SettingsPage() {
               <span>Transactional Email Delivery</span>
               <span className={integrations?.emailConfigured ? 'text-emerald-600 font-semibold' : 'text-slate-500'}>
                 {integrations ? (integrations.emailConfigured ? 'Configured' : 'Unconfigured (EMAIL_PROVIDER_API_KEY)') : 'Checking...'}
-              </span>
-            </div>
-            <div className="py-2.5 flex justify-between">
-              <span>Stripe Live Billing</span>
-              <span className={integrations?.stripeConfigured ? 'text-emerald-600 font-semibold' : 'text-slate-500'}>
-                {integrations ? (integrations.stripeConfigured ? 'Configured' : 'Unconfigured (STRIPE_SECRET_KEY)') : 'Checking...'}
               </span>
             </div>
           </div>

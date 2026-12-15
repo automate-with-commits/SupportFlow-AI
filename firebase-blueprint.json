@@ -111,21 +111,6 @@
       },
       "required": ["workspaceId", "widgetId", "primaryColor", "position", "assistantName", "isEnabled", "updatedAt"]
     },
-    "SubscriptionRecord": {
-      "title": "SubscriptionRecord",
-      "description": "Workspace plan, trial status, and usage counters.",
-      "type": "object",
-      "properties": {
-        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "plan": { "type": "string", "enum": ["starter", "professional", "business"] },
-        "status": { "type": "string", "enum": ["trialing", "active", "unconfigured"] },
-        "trialEndsAt": { "type": "string", "format": "date-time" },
-        "monthlyConversationLimit": { "type": "integer" },
-        "conversationsUsed": { "type": "integer" },
-        "updatedAt": { "type": "string", "format": "date-time" }
-      },
-      "required": ["workspaceId", "plan", "status", "monthlyConversationLimit", "conversationsUsed", "updatedAt"]
-    },
     "KnowledgeEntry": {
       "title": "KnowledgeEntry",
       "description": "Structured business knowledge item used for AI grounding.",
@@ -134,7 +119,7 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
-        "category": { "type": "string", "enum": ["FAQs", "Business Information", "Products", "Services", "Pricing", "Refund Policies", "Shipping Policies", "Terms and Conditions", "General Support"] },
+        "category": { "type": "string", "enum": ["FAQs", "Business Information", "Products", "Services", "Catalog & Quotes", "Refund Policies", "Shipping Policies", "Terms and Conditions", "General Support"] },
         "content": { "type": "string", "minLength": 1, "maxLength": 15000 },
         "status": { "type": "string", "enum": ["published", "draft"] },
         "createdBy": { "type": "string", "maxLength": 128 },
@@ -390,10 +375,6 @@
     "/workspaces/{workspaceId}/settings/widget": {
       "schema": { "$ref": "#/entities/WidgetConfig" },
       "description": "Website chat widget configuration."
-    },
-    "/workspaces/{workspaceId}/settings/subscription": {
-      "schema": { "$ref": "#/entities/SubscriptionRecord" },
-      "description": "Workspace subscription and usage limits."
     },
     "/workspaces/{workspaceId}/knowledgeEntries/{entryId}": {
       "schema": { "$ref": "#/entities/KnowledgeEntry" },

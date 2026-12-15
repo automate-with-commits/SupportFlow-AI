@@ -8,7 +8,7 @@ export type PublicRoute =
   | '/features'
   | '/solutions'
   | '/how-it-works'
-  | '/pricing'
+  | '/demo'
   | '/contact'
   | '/login'
   | '/register';
@@ -28,7 +28,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
     { label: 'Features', path: '/features' },
     { label: 'Solutions', path: '/solutions' },
     { label: 'How It Works', path: '/how-it-works' },
-    { label: 'Pricing', path: '/pricing' },
+    { label: 'Live Demo', path: '/demo' },
     { label: 'Contact', path: '/contact' },
   ];
 
@@ -71,10 +71,10 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
           <div className="hidden md:flex items-center gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => handleNav(user ? '/dashboard' : '/register')}
+              onClick={() => handleNav(user ? '/dashboard' : '/demo')}
               className="px-4 py-2 text-sm font-semibold rounded-lg bg-slate-900 text-white dark:bg-blue-600 hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {user ? 'Open Dashboard' : 'Start Free Trial'}
+              {user ? 'Open Dashboard' : 'Explore Demo'}
             </button>
           </div>
 
@@ -110,10 +110,10 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
               </button>
               <button
                 type="button"
-                onClick={() => handleNav(user ? '/dashboard' : '/register')}
+                onClick={() => handleNav(user ? '/dashboard' : '/demo')}
                 className="flex-1 py-2 text-sm font-semibold bg-slate-900 dark:bg-blue-600 text-white rounded-lg"
               >
-                {user ? 'Dashboard' : 'Start Free Trial'}
+                {user ? 'Dashboard' : 'Explore Demo'}
               </button>
             </div>
           </div>
@@ -129,7 +129,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
               SupportFlow AI
             </div>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              Text-based AI customer support, CRM, ticketing, and workflow automation for modern businesses.
+              Portfolio demonstration of a text-based AI customer support, CRM, ticketing, and workflow automation platform.
             </p>
             <button
               type="button"
@@ -147,23 +147,23 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
               <button type="button" onClick={() => handleNav('/features')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Features</button>
               <button type="button" onClick={() => handleNav('/solutions')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Solutions</button>
               <button type="button" onClick={() => handleNav('/how-it-works')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">How It Works</button>
-              <button type="button" onClick={() => handleNav('/pricing')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Pricing</button>
+              <button type="button" onClick={() => handleNav('/demo')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Live Demo</button>
             </div>
           </div>
 
           <div className="space-y-2">
-            <div className="text-sm font-semibold text-slate-900 dark:text-white">Account</div>
+            <div className="text-sm font-semibold text-slate-900 dark:text-white">Workspace & Contact</div>
             <div className="flex flex-col items-start gap-2 text-sm text-slate-600 dark:text-slate-400">
               <button type="button" onClick={() => handleNav('/login')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Log In</button>
-              <button type="button" onClick={() => handleNav('/register')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Start Free Trial</button>
-              <button type="button" onClick={() => handleNav('/contact')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Request Demo</button>
+              <button type="button" onClick={() => handleNav('/register')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Create Workspace</button>
+              <button type="button" onClick={() => handleNav('/contact')} className="hover:text-slate-900 dark:hover:text-white cursor-pointer">Contact Us</button>
             </div>
           </div>
 
           <div className="space-y-2">
-            <div className="text-sm font-semibold text-slate-900 dark:text-white">Supported Markets</div>
+            <div className="text-sm font-semibold text-slate-900 dark:text-white">Portfolio Scope</div>
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              United States · United Kingdom · Canada · Australia · International
+              Interactive demonstration project featuring sample customer records and live AI workflow capabilities.
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-500">
               Languages: English, Spanish, French, German
@@ -171,7 +171,7 @@ export function PublicLayout({ currentPath, onNavigate, children }: PublicLayout
           </div>
         </div>
         <div className="border-t border-slate-200 dark:border-slate-800 py-5 px-6 max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
-          <span>© {new Date().getFullYear()} SupportFlow AI. All rights reserved.</span>
+          <span>SupportFlow AI · Portfolio Demonstration Project</span>
           <span>Text-based AI customer operations platform.</span>
         </div>
       </footer>

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bot, RotateCcw, Send } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, streamAiResponse } from '../../lib/api';
@@ -43,6 +43,31 @@ export function AiAssistantPage() {
   const [streaming, setStreaming] = useState(false);
   const [testErr, setTestErr] = useState('');
   const [lastFailedPrompt, setLastFailedPrompt] = useState('');
+
+  useEffect(() => {
+    if (!bundle) return;
+    setAssistantName(bundle.ai.assistantName || '');
+    setPersonality(bundle.ai.personality || '');
+    setTone(bundle.ai.tone || 'professional');
+    setWelcomeMessage(bundle.ai.welcomeMessage || '');
+    setBusinessInstructions(bundle.ai.businessInstructions || '');
+    setDefaultLanguage(bundle.ai.defaultLanguage || 'English');
+    setSupportedLanguages(bundle.ai.supportedLanguages || ['English', 'Spanish', 'French', 'German']);
+    setEscalationRules(bundle.ai.escalationRules || '');
+    setResponseLength(bundle.ai.responseLength || 'balanced');
+    setIsPublished(bundle.ai.isPublished !== false);
+  }, [bundle?.workspace.id, bundle?.ai.updatedAt]);
+
+  useEffect(() => {
+    if (!bundle) return;
+    setTestLang(bundle.ai.defaultLanguage || 'English');
+    setTestMessages([]);
+    setTestInput('');
+    setTestErr('');
+    setLastFailedPrompt('');
+    setSaveMsg('');
+    setSaveErr('');
+  }, [bundle?.workspace.id]);
 
   if (!bundle || !user) return null;
   const canEdit = bundle.role === 'OWNER' || bundle.role === 'ADMIN';

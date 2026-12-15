@@ -149,25 +149,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidSubscription(data, wsId) {
-      return data.keys().hasAll(['workspaceId', 'plan', 'status', 'monthlyConversationLimit', 'conversationsUsed', 'updatedAt'])
-        && data.keys().hasOnly(['workspaceId', 'plan', 'status', 'trialEndsAt', 'monthlyConversationLimit', 'conversationsUsed', 'updatedAt'])
-        && data.workspaceId == wsId
-        && data.plan in ['starter', 'professional', 'business']
-        && data.status in ['trialing', 'active', 'unconfigured']
-        && (!('trialEndsAt' in data) || data.trialEndsAt is timestamp)
-        && data.monthlyConversationLimit is int && data.monthlyConversationLimit >= 0
-        && data.conversationsUsed is int && data.conversationsUsed >= 0
-        && data.updatedAt is timestamp;
-    }
-
     function isValidKnowledgeEntry(data, wsId, entryId) {
       return data.keys().hasAll(['id', 'workspaceId', 'title', 'category', 'content', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'workspaceId', 'title', 'category', 'content', 'status', 'createdBy', 'createdAt', 'updatedAt'])
         && data.id == entryId
         && data.workspaceId == wsId
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
-        && data.category in ['FAQs', 'Business Information', 'Products', 'Services', 'Pricing', 'Refund Policies', 'Shipping Policies', 'Terms and Conditions', 'General Support']
+        && data.category in ['FAQs', 'Business Information', 'Products', 'Services', 'Catalog & Quotes', 'Refund Policies', 'Shipping Policies', 'Terms and Conditions', 'General Support']
         && data.content is string && data.content.size() >= 1 && data.content.size() <= 15000
         && data.status in ['published', 'draft']
         && (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 128))
@@ -491,17 +479,6 @@ service cloud.firestore {
           && incoming().updatedAt == request.time;
         allow update: if isValidId(workspaceId) && isWsAdminOrOwner(workspaceId)
           && isValidWidgetConfig(incoming(), workspaceId)
-          && incoming().workspaceId == existing().workspaceId
-          && incoming().updatedAt == request.time;
-      }
-
-      match /settings/subscription {
-        allow get: if isValidId(workspaceId) && (isWorkspaceMember(workspaceId) || isAdmin());
-        allow create: if isValidId(workspaceId) && isWsOwner(workspaceId)
-          && isValidSubscription(incoming(), workspaceId)
-          && incoming().updatedAt == request.time;
-        allow update: if isValidId(workspaceId) && (isWsOwner(workspaceId) || isAdmin())
-          && isValidSubscription(incoming(), workspaceId)
           && incoming().workspaceId == existing().workspaceId
           && incoming().updatedAt == request.time;
       }

@@ -15,7 +15,6 @@ import {
   Users,
   Workflow,
 } from 'lucide-react';
-import { PLAN_CATALOG, type PlanTier } from '../types/domain';
 import { apiFetch } from '../lib/api';
 import { useAuth } from '../context/AuthContext';
 
@@ -32,7 +31,7 @@ const FEATURES_LIST = [
   {
     icon: BookOpen,
     title: 'Knowledge Base',
-    desc: 'Organize FAQs, products, services, pricing, and policies, plus upload text documents for instant grounding.',
+    desc: 'Organize FAQs, products, services, catalog details, and policies, plus upload text documents for instant grounding.',
   },
   {
     icon: Inbox,
@@ -103,9 +102,9 @@ const USE_CASES = [
     sector: 'SaaS Companies',
     headline: 'Deflect repetitive onboarding questions and route technical bugs cleanly',
     bullets: [
-      'Guide users through plan tiers, billing terms, and feature setup 24/7.',
+      'Guide users through onboarding steps, account permissions, and feature setup 24/7.',
       'Auto-create engineering support tickets when users describe reproducible bugs.',
-      'Transfer enterprise billing inquiries directly to human account managers.',
+      'Transfer complex account inquiries directly to human support specialists.',
     ],
   },
   {
@@ -119,7 +118,7 @@ const USE_CASES = [
   },
   {
     sector: 'Service Businesses',
-    headline: 'Provide accurate service hours, pricing guidelines, and intake triage',
+    headline: 'Provide accurate service hours, catalog guidelines, and intake triage',
     bullets: [
       'Share verified working hours, service coverage areas, and consultation terms.',
       'Collect customer contact details without fabricating availability or custom quotes.',
@@ -130,7 +129,7 @@ const USE_CASES = [
 
 const FAQS = [
   {
-    q: 'How does SupportFlow AI prevent the assistant from inventing policies or prices?',
+    q: 'How does SupportFlow AI prevent the assistant from inventing policies or details?',
     a: 'Every workspace AI assistant runs with strict workspace-isolated system instructions that require grounding in your published knowledge base and uploaded documents. When information is missing, the assistant informs the customer and offers human support.',
   },
   {
@@ -223,7 +222,7 @@ function InteractiveProductPreview({ onExploreDemo }: { onExploreDemo: () => voi
                 Do you offer fleet discounts if our club orders 15 Aero Road Helmets?
               </div>
               <div className="max-w-md ml-auto bg-slate-900 dark:bg-blue-600 text-white rounded-lg p-3">
-                Yes — orders of 10+ Aero Road Helmets ($189 list) qualify for a 15% volume discount. I have logged your inquiry for a custom quote.
+                Yes — orders of 10+ Aero Road Helmets qualify for our dedicated fleet fulfillment program. I have logged your inquiry for a custom quote.
               </div>
               {mode === 'HUMAN' && (
                 <div className="text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
@@ -272,9 +271,9 @@ function InteractiveProductPreview({ onExploreDemo }: { onExploreDemo: () => voi
                 <td className="py-3 text-right text-slate-500 dark:text-slate-400">AI Chat Capture</td>
               </tr>
               <tr>
-                <td className="py-3 pr-4 font-medium text-slate-900 dark:text-white">Martin Weber</td>
+                <td className="py-3 pr-4 font-medium text-slate-900 dark:text-white">Martin Weber (Demo)</td>
                 <td className="py-3 pr-4 text-slate-600 dark:text-slate-300">Northstar Logistics</td>
-                <td className="py-3 pr-4 text-slate-600 dark:text-slate-300">Business Plan Annual</td>
+                <td className="py-3 pr-4 text-slate-600 dark:text-slate-300">Team Fleet Package (25 units)</td>
                 <td className="py-3 pr-4 text-emerald-600 dark:text-emerald-400 font-medium">Contacted</td>
                 <td className="py-3 text-right text-slate-500 dark:text-slate-400">Website Widget</td>
               </tr>
@@ -318,19 +317,23 @@ function InteractiveProductPreview({ onExploreDemo }: { onExploreDemo: () => voi
 }
 
 export function HomePage({ onNavigate }: PublicPageProps) {
-  const { user, launchDemoWorkspace } = useAuth();
+  const { user, launchDemoWorkspace, startPublicDemoSession } = useAuth();
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [demoLoading, setDemoLoading] = useState(false);
+  const [demoError, setDemoError] = useState('');
 
   const handleExploreDemo = async () => {
-    if (!user) {
-      onNavigate('/login');
-      return;
-    }
+    setDemoError('');
     setDemoLoading(true);
     try {
-      await launchDemoWorkspace();
+      if (user) {
+        await launchDemoWorkspace();
+      } else {
+        await startPublicDemoSession();
+      }
       onNavigate('/dashboard');
+    } catch (err) {
+      setDemoError(err instanceof Error ? err.message : 'Unable to launch demo workspace.');
     } finally {
       setDemoLoading(false);
     }
@@ -342,32 +345,37 @@ export function HomePage({ onNavigate }: PublicPageProps) {
       <section className="max-w-7xl mx-auto px-6 pt-16 pb-20 space-y-12">
         <div className="max-w-3xl space-y-6">
           <div className="text-sm font-medium text-blue-700 dark:text-blue-400">
-            AI Customer Support · Lead Capture · Support Tickets · Workflow Automation
+            Portfolio Demo · AI Customer Support · Lead Capture · Support Tickets · Workflow Automation
           </div>
           <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-slate-900 dark:text-white text-balance leading-[1.1]">
             Customer Support That Works Smarter.
           </h1>
           <p className="text-lg text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
-            Automate customer conversations, capture leads, and manage your support operations with one intelligent AI platform.
+            Interactive portfolio demonstration of an AI customer operations platform unifying grounded Gemini responses, human inbox takeover, CRM, ticketing, and embeddable web chat.
           </p>
           <div className="flex flex-wrap items-center gap-4 pt-2">
             <button
               type="button"
-              onClick={() => onNavigate(user ? '/dashboard' : '/register')}
+              onClick={handleExploreDemo}
+              disabled={demoLoading}
               className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-sm font-semibold hover:bg-slate-800 dark:hover:bg-blue-500 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Start Free Trial
+              {demoLoading ? 'Launching Demo Workspace...' : 'Explore Demo'}
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
               type="button"
-              onClick={handleExploreDemo}
-              disabled={demoLoading}
+              onClick={() => onNavigate('/features')}
               className="inline-flex items-center gap-2 px-6 py-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              {demoLoading ? 'Preparing Demo...' : 'Explore Demo'}
+              View Features
             </button>
           </div>
+          {demoError && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+              {demoError}
+            </div>
+          )}
         </div>
 
         {/* Genuine Interactive Product Preview */}
@@ -383,7 +391,7 @@ export function HomePage({ onNavigate }: PublicPageProps) {
               Fragmented inboxes lose sales leads and overwhelm support teams
             </h2>
             <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-              Growing businesses answer the same policy, pricing, and shipping questions repeatedly across disconnected forms while high-intent buyer inquiries wait hours for a response. Generic bots frustrate customers when they guess answers or refuse to hand off complex cases.
+              Growing businesses answer the same policy, product, and shipping questions repeatedly across disconnected forms while high-intent buyer inquiries wait hours for a response. Generic bots frustrate customers when they guess answers or refuse to hand off complex cases.
             </p>
           </div>
           <div className="space-y-4">
@@ -481,27 +489,37 @@ export function HomePage({ onNavigate }: PublicPageProps) {
         </div>
       </section>
 
-      {/* Pricing Preview */}
+      {/* Portfolio Demo Callout */}
       <section className="border-y border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 py-20">
-        <div className="max-w-7xl mx-auto px-6 space-y-10">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-2">
-              <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
-                Transparent monthly pricing
-              </h2>
-              <p className="text-slate-600 dark:text-slate-300">
-                Start with a 14-day workspace trial and scale as your conversation volume grows.
-              </p>
+        <div className="max-w-7xl mx-auto px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+          <div className="lg:col-span-8 space-y-3">
+            <div className="text-sm font-semibold text-blue-700 dark:text-blue-400">
+              Interactive Portfolio Showcase
             </div>
+            <h2 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white text-balance">
+              Explore the complete Veloce Commerce [DEMO DATA] workspace
+            </h2>
+            <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+              Inspect realistic sample customers, AI/Human conversation threads, knowledge base entries, support tickets, rule-based automations, analytics, and the embeddable website widget with zero signup wall.
+            </p>
+          </div>
+          <div className="lg:col-span-4 flex flex-wrap lg:justify-end gap-3">
             <button
               type="button"
-              onClick={() => onNavigate('/pricing')}
-              className="text-sm font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+              onClick={handleExploreDemo}
+              disabled={demoLoading}
+              className="px-6 py-3 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-sm font-semibold hover:opacity-90 cursor-pointer whitespace-nowrap shrink-0"
             >
-              Compare full plan limits →
+              {demoLoading ? 'Loading Demo...' : 'Explore Demo'}
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/demo')}
+              className="px-6 py-3 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              Demo Overview
             </button>
           </div>
-          <PricingCards onNavigate={onNavigate} />
         </div>
       </section>
 
@@ -536,84 +554,31 @@ export function HomePage({ onNavigate }: PublicPageProps) {
         <div className="rounded-xl bg-slate-900 dark:bg-slate-900 border border-slate-800 p-10 sm:p-14 flex flex-col md:flex-row items-start md:items-center justify-between gap-8 text-white">
           <div className="space-y-2 max-w-xl">
             <h2 className="text-2xl sm:text-3xl font-bold text-balance">
-              Deploy your AI customer support workspace today
+              Test SupportFlow AI in action
             </h2>
             <p className="text-slate-300 text-sm sm:text-base">
-              Configure your knowledge base, test live Gemini responses, and embed your website widget in minutes.
+              Launch the pre-populated demo workspace or reach out to discuss a custom AI customer operations build.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
-              onClick={() => onNavigate('/register')}
+              onClick={handleExploreDemo}
+              disabled={demoLoading}
               className="px-6 py-3 rounded-lg bg-blue-600 text-white text-sm font-semibold hover:bg-blue-500 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Start Free Trial
+              {demoLoading ? 'Launching Demo...' : 'Explore Demo'}
             </button>
             <button
               type="button"
               onClick={() => onNavigate('/contact')}
               className="px-6 py-3 rounded-lg border border-slate-700 text-white text-sm font-semibold hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Request Demo
+              Request a Custom Solution
             </button>
           </div>
         </div>
       </section>
-    </div>
-  );
-}
-
-function PricingCards({ onNavigate }: { onNavigate: (path: string) => void }) {
-  const tiers: PlanTier[] = ['starter', 'professional', 'business'];
-  return (
-    <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-      {tiers.map((tier) => {
-        const plan = PLAN_CATALOG[tier];
-        const highlighted = tier === 'professional';
-        return (
-          <div
-            key={tier}
-            className={`p-6 rounded-xl bg-white dark:bg-slate-900 border flex flex-col justify-between space-y-6 ${
-              highlighted
-                ? 'border-blue-600 dark:border-blue-500'
-                : 'border-slate-200 dark:border-slate-800'
-            }`}
-          >
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">{plan.name}</h3>
-                <span className="text-xs text-slate-500 dark:text-slate-400">{plan.audience}</span>
-              </div>
-              <div className="flex items-baseline gap-1">
-                <span className="text-3xl font-bold tabular-nums text-slate-900 dark:text-white">
-                  ${plan.priceMonthly}
-                </span>
-                <span className="text-sm text-slate-500 dark:text-slate-400">/month</span>
-              </div>
-              <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
-                {plan.features.map((feat) => (
-                  <li key={feat} className="flex items-start gap-2">
-                    <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                    <span>{feat}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('/register')}
-              className={`w-full py-2.5 px-4 rounded-lg text-sm font-semibold transition-colors cursor-pointer ${
-                highlighted
-                  ? 'bg-blue-600 text-white hover:bg-blue-500'
-                  : 'bg-slate-900 dark:bg-slate-800 text-white hover:bg-slate-800 dark:hover:bg-slate-700'
-              }`}
-            >
-              Start {plan.name} Trial
-            </button>
-          </div>
-        );
-      })}
     </div>
   );
 }
@@ -644,13 +609,20 @@ export function FeaturesPage({ onNavigate }: PublicPageProps) {
           );
         })}
       </div>
-      <div className="pt-4">
+      <div className="flex flex-wrap items-center gap-3 pt-4">
         <button
           type="button"
-          onClick={() => onNavigate('/register')}
+          onClick={() => onNavigate('/demo')}
           className="px-6 py-3 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-sm font-semibold hover:opacity-90 cursor-pointer"
         >
-          Create Your Workspace
+          Explore Demo
+        </button>
+        <button
+          type="button"
+          onClick={() => onNavigate('/contact')}
+          className="px-6 py-3 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+        >
+          Request a Custom Solution
         </button>
       </div>
     </div>
@@ -727,76 +699,114 @@ export function HowItWorksPage({ onNavigate }: PublicPageProps) {
           </div>
         ))}
       </div>
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <button
           type="button"
-          onClick={() => onNavigate('/register')}
+          onClick={() => onNavigate('/demo')}
           className="px-6 py-3 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-sm font-semibold cursor-pointer"
         >
-          Start Onboarding Now
+          Explore Demo
         </button>
         <button
           type="button"
-          onClick={() => onNavigate('/pricing')}
+          onClick={() => onNavigate('/features')}
           className="px-6 py-3 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-semibold cursor-pointer"
         >
-          View Plans
+          View Features
         </button>
       </div>
     </div>
   );
 }
 
-export function PricingPage({ onNavigate }: PublicPageProps) {
+export function LiveDemoPage({ onNavigate }: PublicPageProps) {
+  const { user, launchDemoWorkspace, startPublicDemoSession } = useAuth();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const handleLaunchDemo = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      if (user) {
+        await launchDemoWorkspace();
+      } else {
+        await startPublicDemoSession();
+      }
+      onNavigate('/dashboard');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to launch demo workspace.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-6 py-16 space-y-12">
-      <div className="max-w-2xl space-y-3">
-        <div className="text-sm font-semibold text-blue-700 dark:text-blue-400">Plans & Usage Limits</div>
-        <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white">
-          Simple monthly plans for every stage
+      <div className="max-w-3xl space-y-4">
+        <div className="text-sm font-semibold text-blue-700 dark:text-blue-400">
+          Portfolio Demonstration Environment
+        </div>
+        <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 dark:text-white text-balance">
+          Explore the interactive SupportFlow AI Demo Workspace
         </h1>
-        <p className="text-slate-600 dark:text-slate-300">
-          Every plan begins with a 14-day workspace trial. Live payment collection is activated only when billing provider credentials are configured.
+        <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+          Experience a complete text-based AI customer support workspace preloaded with clearly labeled demonstration data for Veloce Commerce. No signup or payment is required to explore the dashboard, inbox, CRM, tickets, automations, or website widget.
         </p>
+        {error && (
+          <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+            {error}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <button
+            type="button"
+            onClick={handleLaunchDemo}
+            disabled={loading}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-lg bg-slate-900 dark:bg-blue-600 text-white text-sm font-semibold hover:opacity-90 cursor-pointer"
+          >
+            {loading ? 'Launching Demo Workspace...' : 'Launch Interactive Demo Dashboard'}
+            <ArrowRight className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('/contact')}
+            className="px-6 py-3 rounded-lg border border-slate-300 dark:border-slate-700 text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            Request a Custom Solution
+          </button>
+        </div>
       </div>
-      <PricingCards onNavigate={onNavigate} />
-      <div className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 overflow-x-auto">
-        <table className="w-full text-left text-sm border-collapse">
-          <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-              <th className="p-4 font-semibold">Feature</th>
-              <th className="p-4 font-semibold">Starter ($19/mo)</th>
-              <th className="p-4 font-semibold">Professional ($49/mo)</th>
-              <th className="p-4 font-semibold">Business ($99/mo)</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-            <tr>
-              <td className="p-4 font-medium">Monthly conversations</td>
-              <td className="p-4 tabular-nums">500</td>
-              <td className="p-4 tabular-nums">2,500</td>
-              <td className="p-4 tabular-nums">10,000</td>
-            </tr>
-            <tr>
-              <td className="p-4 font-medium">Team members (RBAC)</td>
-              <td className="p-4 tabular-nums">1 owner</td>
-              <td className="p-4 tabular-nums">Up to 5</td>
-              <td className="p-4 tabular-nums">Up to 25</td>
-            </tr>
-            <tr>
-              <td className="p-4 font-medium">Customer CRM & Lead Capture</td>
-              <td className="p-4">Basic lead capture</td>
-              <td className="p-4">Full CRM + CSV export</td>
-              <td className="p-4">Full CRM + CSV export</td>
-            </tr>
-            <tr>
-              <td className="p-4 font-medium">Support Tickets & Automations</td>
-              <td className="p-4">Widget intake</td>
-              <td className="p-4">Full ticketing & rules</td>
-              <td className="p-4">Advanced multi-rule workflows</td>
-            </tr>
-          </tbody>
-        </table>
+
+      <div className="p-5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-sm text-amber-900 dark:text-amber-200">
+        <strong>Sample Data Notice:</strong> All preloaded contacts, conversations, leads, and support tickets in the demo workspace belong to <em>Veloce Commerce [DEMO DATA]</em> for demonstration purposes only and do not represent real customers.
+      </div>
+
+      <InteractiveProductPreview onExploreDemo={handleLaunchDemo} />
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+        {[
+          {
+            title: 'AI Chat & Human Handoff',
+            detail: 'Switch any conversation between AI Mode and Human Mode, send agent replies, add private internal notes, or test live Gemini streaming.',
+          },
+          {
+            title: 'Knowledge Base & Automations',
+            detail: 'Inspect structured product/policy entries, upload documents, and trigger deterministic workflow rules with real execution logs.',
+          },
+          {
+            title: 'Embeddable Website Widget',
+            detail: 'Customize launcher colors and messages inside the dashboard and test the standalone external HTML widget harness.',
+          },
+        ].map((card) => (
+          <div
+            key={card.title}
+            className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2"
+          >
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">{card.title}</h2>
+            <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">{card.detail}</p>
+          </div>
+        ))}
       </div>
     </div>
   );

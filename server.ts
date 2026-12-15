@@ -39,14 +39,18 @@ import {
 import { runAutomationsForEvent } from './server/automationEngine.ts';
 import { generateWidgetBundleJs } from './server/widgetScript.ts';
 import {
-  PLAN_CATALOG,
   SUPPORTED_LANGUAGES,
   KNOWLEDGE_CATEGORIES,
   VALIDATION_LIMITS,
+  type AutomationRule,
   type ChatMessage,
+  type Conversation,
+  type Customer,
+  type Lead,
+  type SupportTicket,
   type SupportedLanguage,
+  type TicketMessage,
   type UserRole,
-  type PlanTier,
 } from './src/types/domain.ts';
 
 const app = express();
@@ -77,7 +81,6 @@ app.get('/api/integrations/status', (_req, res) => {
     geminiConfigured: Boolean((process.env.GEMINI_API_KEY || '').trim()),
     geminiModel: getGeminiModel(),
     emailConfigured: Boolean((process.env.EMAIL_PROVIDER_API_KEY || '').trim()),
-    stripeConfigured: Boolean((process.env.STRIPE_SECRET_KEY || '').trim()),
   });
 });
 
@@ -125,7 +128,6 @@ app.post('/api/auth/register', rateLimit('auth_reg', 15, 60_000), (req, res) => 
     business: bundle.business,
     ai: bundle.ai,
     widget: bundle.widget,
-    subscription: bundle.subscription,
   });
 
   // Activate any pending team invitations matching this email
@@ -254,13 +256,62 @@ app.post('/api/auth/change-password', requireAuth, (req: AuthenticatedRequest, r
   res.json({ ok: true });
 });
 
+function isSafeHttpUrl(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function isValidResourceId(value: unknown): value is string {
+  return typeof value === 'string' && VALIDATION_LIMITS.ID_PATTERN.test(value) && value.length <= VALIDATION_LIMITS.ID_MAX;
+}
+
+function resolveWorkspaceAssignee(
+  workspaceId: string,
+  assignedAgentId: unknown,
+): { ok: true; id: string | null; name: string | null } | { ok: false; error: string } {
+  if (assignedAgentId === null || assignedAgentId === '') {
+    return { ok: true, id: null, name: null };
+  }
+  if (!isValidResourceId(assignedAgentId)) {
+    return { ok: false, error: 'Invalid assigned agent identifier.' };
+  }
+  const member = sqlite
+    .prepare(
+      `SELECT uid, full_name FROM workspace_members
+       WHERE workspace_id = ? AND uid = ? AND status = 'active'`,
+    )
+    .get(workspaceId, assignedAgentId) as { uid: string; full_name: string } | undefined;
+  if (member) {
+    return { ok: true, id: member.uid, name: member.full_name };
+  }
+  const owner = sqlite
+    .prepare(
+      `SELECT u.uid, u.full_name FROM workspaces w
+       JOIN users u ON u.uid = w.owner_id
+       WHERE w.id = ? AND w.owner_id = ? AND w.status = 'active'`,
+    )
+    .get(workspaceId, assignedAgentId) as { uid: string; full_name: string } | undefined;
+  if (owner) {
+    return { ok: true, id: owner.uid, name: owner.full_name };
+  }
+  return { ok: false, error: 'Assigned agent must be an active member of this workspace.' };
+}
+
 app.post('/api/auth/google-sync', requireAuth, (req: AuthenticatedRequest, res) => {
   const u = req.authUser!;
   const ts = nowIso();
   const fullName = typeof req.body?.fullName === 'string' && req.body.fullName.trim()
     ? req.body.fullName.trim().slice(0, 120)
     : u.fullName;
-  const photoUrl = typeof req.body?.photoUrl === 'string' ? req.body.photoUrl.slice(0, 500) : null;
+  const rawPhoto = typeof req.body?.photoUrl === 'string' ? req.body.photoUrl.trim().slice(0, 500) : '';
+  const photoUrl = rawPhoto && isSafeHttpUrl(rawPhoto) ? rawPhoto : null;
 
   const existing = sqlite.prepare(`SELECT uid, default_workspace_id FROM users WHERE uid = ?`).get(u.uid) as
     | { uid: string; default_workspace_id?: string }
@@ -287,6 +338,48 @@ app.post('/api/auth/google-sync', requireAuth, (req: AuthenticatedRequest, res) 
   res.json({
     ok: true,
     isPlatformAdmin: u.isPlatformAdmin,
+  });
+});
+
+// Public Portfolio Demo Session: creates an isolated guest demo workspace without requiring signup or payment
+app.post('/api/auth/demo-session', rateLimit('auth_demo', 20, 60_000), (_req, res) => {
+  const uid = makeId('demo_usr');
+  const demoEmail = `${uid}@demo.supportflow.local`;
+  const fullName = 'Portfolio Visitor';
+  const ts = nowIso();
+
+  sqlite
+    .prepare(
+      `INSERT INTO users (uid, full_name, email, status, auth_provider, created_at, updated_at)
+       VALUES (?, ?, ?, 'active', 'password', ?, ?)`,
+    )
+    .run(uid, fullName, demoEmail, ts, ts);
+
+  const demo = generateDemoWorkspaceData(uid, demoEmail, fullName);
+  saveDemoWorkspaceToSqlite(demo);
+  sqlite.prepare(`UPDATE users SET default_workspace_id = ? WHERE uid = ?`).run(demo.workspace.id, uid);
+
+  const token = signSessionToken({
+    uid,
+    email: demoEmail,
+    fullName,
+    provider: 'password',
+  });
+
+  res.status(201).json({
+    token,
+    user: {
+      uid,
+      fullName,
+      email: demoEmail,
+      defaultWorkspaceId: demo.workspace.id,
+      status: 'active',
+      isPlatformAdmin: false,
+      authProvider: 'password',
+      createdAt: ts,
+      updatedAt: ts,
+    },
+    workspace: demo.workspace,
   });
 });
 
@@ -377,7 +470,6 @@ app.post('/api/workspaces', requireAuth, (req: AuthenticatedRequest, res) => {
     business: bundle.business,
     ai: bundle.ai,
     widget: bundle.widget,
-    subscription: bundle.subscription,
   });
   recordAudit(u.uid, u.email, 'workspace.created', 'workspace', wsId, wsId);
   res.status(201).json(bundle);
@@ -391,36 +483,206 @@ app.post('/api/workspaces/demo', requireAuth, (req: AuthenticatedRequest, res) =
   res.json(demo);
 });
 
+const safeHttpUrlSchema = z
+  .string()
+  .trim()
+  .max(VALIDATION_LIMITS.URL_MAX)
+  .refine((v) => isSafeHttpUrl(v), 'URL must use http:// or https://');
+
+const optionalEmailSchema = z.union([
+  z.literal(''),
+  z.string().trim().email().max(VALIDATION_LIMITS.EMAIL_MAX),
+]);
+
+const businessSettingsPatchSchema = z.object({
+  businessName: z.string().trim().min(1).max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  businessType: z.string().trim().max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  websiteUrl: safeHttpUrlSchema.optional(),
+  description: z.string().trim().max(VALIDATION_LIMITS.DESCRIPTION_MAX).optional(),
+  industry: z.string().trim().max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  businessEmail: optionalEmailSchema.optional(),
+  country: z.string().trim().max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  supportTopics: z.string().trim().max(VALIDATION_LIMITS.SHORT_TEXT_MAX).optional(),
+  productsServices: z.string().trim().max(VALIDATION_LIMITS.DESCRIPTION_MAX).optional(),
+  policies: z.string().trim().max(VALIDATION_LIMITS.DESCRIPTION_MAX).optional(),
+  workingHours: z.string().trim().max(VALIDATION_LIMITS.SHORT_TEXT_MAX).optional(),
+  contactInfo: z.string().trim().max(VALIDATION_LIMITS.SHORT_TEXT_MAX).optional(),
+});
+
+const aiConfigPatchSchema = z.object({
+  assistantName: z.string().trim().min(1).max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  personality: z.string().trim().max(VALIDATION_LIMITS.SHORT_TEXT_MAX).optional(),
+  tone: z.enum(['professional', 'friendly', 'concise', 'empathetic']).optional(),
+  welcomeMessage: z.string().trim().max(VALIDATION_LIMITS.SHORT_TEXT_MAX).optional(),
+  businessInstructions: z.string().trim().max(VALIDATION_LIMITS.INSTRUCTIONS_MAX).optional(),
+  defaultLanguage: z.enum(['English', 'Spanish', 'French', 'German']).optional(),
+  supportedLanguages: z.array(z.enum(['English', 'Spanish', 'French', 'German'])).min(1).max(4).optional(),
+  escalationRules: z.string().trim().max(VALIDATION_LIMITS.INSTRUCTIONS_MAX).optional(),
+  responseLength: z.enum(['short', 'balanced', 'detailed']).optional(),
+  isPublished: z.boolean().optional(),
+});
+
+const widgetConfigPatchSchema = z.object({
+  primaryColor: z.string().trim().regex(/^#[0-9a-fA-F]{3,8}$/, 'Primary color must be a valid hex code').optional(),
+  position: z.enum(['bottom-right', 'bottom-left']).optional(),
+  assistantName: z.string().trim().min(1).max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  welcomeMessage: z.string().trim().max(VALIDATION_LIMITS.SHORT_TEXT_MAX).optional(),
+  buttonStyle: z.enum(['icon-label', 'circle-icon']).optional(),
+  showBranding: z.boolean().optional(),
+  logoUrl: safeHttpUrlSchema.optional(),
+  isEnabled: z.boolean().optional(),
+});
+
 app.post(
   '/api/workspaces/:workspaceId/sync-runtime',
   requireAuth,
-  requireWorkspaceRole(['OWNER', 'ADMIN', 'AGENT']),
   (req: AuthenticatedRequest, res) => {
     const wsId = req.params.workspaceId;
-    const role = getWorkspaceMemberRole(wsId, req.authUser!.uid);
+    if (!isValidResourceId(wsId)) {
+      res.status(400).json({ error: 'Invalid workspace identifier.' });
+      return;
+    }
     const body = req.body || {};
-
     if (!body.workspace || body.workspace.id !== wsId) {
       res.status(400).json({ error: 'Invalid workspace payload.' });
       return;
     }
 
-    // Only OWNER/ADMIN can overwrite workspace settings, KB, or documents
     const existingBundle = getWorkspaceSettingsBundle(wsId);
-    if (role === 'AGENT' && existingBundle) {
-      res.json({ ok: true, skippedSettingsSync: true });
+    const u = req.authUser!;
+
+    if (existingBundle) {
+      const role = u.isPlatformAdmin ? 'OWNER' : getWorkspaceMemberRole(wsId, u.uid);
+      if (!role) {
+        res.status(403).json({ error: 'You do not have permission to perform this action in this workspace.' });
+        return;
+      }
+      if (role === 'AGENT') {
+        res.json({ ok: true, skippedSettingsSync: true });
+        return;
+      }
+    } else {
+      // Prevent resurrecting a suspended workspace or seizing an unused ID owned by someone else
+      const rawWs = sqlite.prepare(`SELECT id FROM workspaces WHERE id = ?`).get(wsId);
+      if (rawWs) {
+        res.status(403).json({ error: 'Workspace is unavailable.' });
+        return;
+      }
+      if (!u.isPlatformAdmin && body.workspace.ownerId !== u.uid) {
+        res.status(403).json({ error: 'Cannot initialize a workspace owned by another user.' });
+        return;
+      }
+      if (!isValidResourceId(body.workspace.widgetId)) {
+        res.status(400).json({ error: 'Invalid widget identifier.' });
+        return;
+      }
+      const widgetCollision = sqlite
+        .prepare(`SELECT id FROM workspaces WHERE widget_id = ? AND id != ?`)
+        .get(body.workspace.widgetId, wsId);
+      if (widgetCollision) {
+        res.status(409).json({ error: 'Widget identifier is already assigned to another workspace.' });
+        return;
+      }
+    }
+
+    const bizCheck = body.business ? businessSettingsPatchSchema.safeParse(body.business) : null;
+    if (bizCheck && !bizCheck.success) {
+      res.status(400).json({ error: bizCheck.error.issues[0]?.message || 'Invalid business settings.' });
+      return;
+    }
+    const aiCheck = body.ai ? aiConfigPatchSchema.safeParse(body.ai) : null;
+    if (aiCheck && !aiCheck.success) {
+      res.status(400).json({ error: aiCheck.error.issues[0]?.message || 'Invalid AI configuration.' });
+      return;
+    }
+    const widgetCheck = body.widget ? widgetConfigPatchSchema.safeParse(body.widget) : null;
+    if (widgetCheck && !widgetCheck.success) {
+      res.status(400).json({ error: widgetCheck.error.issues[0]?.message || 'Invalid widget configuration.' });
       return;
     }
 
+    const ts = nowIso();
+    const safeWorkspace = existingBundle
+      ? {
+          ...existingBundle.workspace,
+          name:
+            typeof body.workspace.name === 'string' && body.workspace.name.trim()
+              ? body.workspace.name.trim().slice(0, VALIDATION_LIMITS.NAME_MAX)
+              : existingBundle.workspace.name,
+          onboardingCompleted:
+            typeof body.workspace.onboardingCompleted === 'boolean'
+              ? body.workspace.onboardingCompleted
+              : existingBundle.workspace.onboardingCompleted,
+          onboardingStep:
+            typeof body.workspace.onboardingStep === 'number'
+              ? Math.min(6, Math.max(1, Math.floor(body.workspace.onboardingStep)))
+              : existingBundle.workspace.onboardingStep,
+          updatedAt: ts,
+        }
+      : {
+          ...body.workspace,
+          id: wsId,
+          name: String(body.workspace.name || 'Workspace').trim().slice(0, VALIDATION_LIMITS.NAME_MAX) || 'Workspace',
+          ownerId: u.uid,
+          isDemo: false,
+          status: 'active' as const,
+          createdAt: body.workspace.createdAt || ts,
+          updatedAt: ts,
+        };
+
+    const defaults = !existingBundle
+      ? createDefaultWorkspaceBundle(wsId, safeWorkspace.name, u.uid, u.email, u.fullName, false)
+      : null;
+
+    const safeBusiness = {
+      ...(existingBundle ? existingBundle.business : defaults!.business),
+      ...(bizCheck?.data || {}),
+      workspaceId: wsId,
+      updatedAt: ts,
+    };
+    const safeAi = {
+      ...(existingBundle ? existingBundle.ai : defaults!.ai),
+      ...(aiCheck?.data || {}),
+      workspaceId: wsId,
+      updatedAt: ts,
+    };
+    const safeWidget = {
+      ...(existingBundle ? existingBundle.widget : defaults!.widget),
+      ...(widgetCheck?.data || {}),
+      workspaceId: wsId,
+      widgetId: safeWorkspace.widgetId,
+      updatedAt: ts,
+    };
+
+    const cleanArray = <T extends object>(
+      arr: unknown,
+      requiredKeys: string[],
+    ): T[] | undefined => {
+      if (!Array.isArray(arr)) return undefined;
+      return arr.filter((item): item is T => {
+        if (!item || typeof item !== 'object') return false;
+        const rec = item as Record<string, unknown>;
+        if (!isValidResourceId(rec.id)) return false;
+        return requiredKeys.every((k) => typeof rec[k] === 'string' && String(rec[k]).trim().length > 0);
+      });
+    };
+
     upsertWorkspaceRuntime({
-      workspace: body.workspace,
-      members: Array.isArray(body.members) ? body.members : undefined,
-      business: body.business,
-      ai: body.ai,
-      widget: body.widget,
-      subscription: body.subscription,
+      workspace: safeWorkspace,
+      // Never overwrite team roles/members on existing workspaces; team mutations must go through /team/*
+      members: existingBundle ? undefined : [defaults!.member],
+      business: safeBusiness,
+      ai: safeAi,
+      widget: safeWidget,
       knowledgeEntries: Array.isArray(body.knowledgeEntries) ? body.knowledgeEntries : undefined,
       documents: Array.isArray(body.documents) ? body.documents : undefined,
+      customers: cleanArray<Customer>(body.customers, ['name', 'source', 'createdAt', 'updatedAt']),
+      leads: cleanArray<Lead>(body.leads, ['name', 'inquiry', 'source', 'status', 'createdAt', 'updatedAt']),
+      conversations: cleanArray<Conversation>(body.conversations, ['customerName', 'channel', 'mode', 'status', 'lastMessage', 'createdAt', 'updatedAt']),
+      messages: cleanArray<ChatMessage>(body.messages, ['conversationId', 'senderType', 'senderName', 'content', 'createdAt']),
+      tickets: cleanArray<SupportTicket>(body.tickets, ['ticketNumber', 'customerName', 'subject', 'description', 'priority', 'status', 'createdAt', 'updatedAt']),
+      ticketMessages: cleanArray<TicketMessage>(body.ticketMessages, ['ticketId', 'authorName', 'content', 'createdAt']),
+      automationRules: cleanArray<AutomationRule>(body.automationRules, ['name', 'trigger', 'conditionOperator', 'action', 'createdAt', 'updatedAt']),
     });
 
     res.json({ ok: true });
@@ -434,6 +696,7 @@ app.get(
   (req: AuthenticatedRequest, res) => {
     const wsId = req.params.workspaceId;
     const role = getWorkspaceMemberRole(wsId, req.authUser!.uid);
+    const restrictToAgent = role === 'AGENT' && !req.authUser!.isPlatformAdmin;
     const bundle = getWorkspaceSettingsBundle(wsId);
     if (!bundle) {
       res.status(404).json({ error: 'Workspace not found.' });
@@ -444,21 +707,38 @@ app.get(
       .prepare(`SELECT * FROM workspace_members WHERE workspace_id = ? ORDER BY created_at ASC`)
       .all(wsId) as Record<string, unknown>[];
 
-    // Enforce AGENT visibility: Agents see conversations/tickets assigned to them or unassigned
-    const convRows =
-      role === 'AGENT'
-        ? (sqlite
-            .prepare(
-              `SELECT * FROM conversations WHERE workspace_id = ? AND (assigned_agent_id = ? OR assigned_agent_id IS NULL) ORDER BY updated_at DESC LIMIT 200`,
-            )
-            .all(wsId, req.authUser!.uid) as Record<string, unknown>[])
-        : (sqlite
-            .prepare(`SELECT * FROM conversations WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 200`)
-            .all(wsId) as Record<string, unknown>[]);
-
-    const msgRows = sqlite
-      .prepare(`SELECT * FROM messages WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1000`)
+    const allKbRows = sqlite
+      .prepare(`SELECT * FROM knowledge_entries WHERE workspace_id = ? ORDER BY updated_at DESC`)
       .all(wsId) as Record<string, unknown>[];
+
+    const allDocRows = sqlite
+      .prepare(`SELECT * FROM knowledge_documents WHERE workspace_id = ? ORDER BY created_at DESC`)
+      .all(wsId) as Record<string, unknown>[];
+
+    // Enforce AGENT visibility: Agents see conversations/tickets assigned to them or unassigned
+    const convRows = restrictToAgent
+      ? (sqlite
+          .prepare(
+            `SELECT * FROM conversations WHERE workspace_id = ? AND (assigned_agent_id = ? OR assigned_agent_id IS NULL) ORDER BY updated_at DESC LIMIT 200`,
+          )
+          .all(wsId, req.authUser!.uid) as Record<string, unknown>[])
+      : (sqlite
+          .prepare(`SELECT * FROM conversations WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 200`)
+          .all(wsId) as Record<string, unknown>[]);
+
+    const msgRows = restrictToAgent
+      ? (sqlite
+          .prepare(
+            `SELECT * FROM messages WHERE workspace_id = ?
+             AND conversation_id IN (
+               SELECT id FROM conversations WHERE workspace_id = ? AND (assigned_agent_id = ? OR assigned_agent_id IS NULL)
+             )
+             ORDER BY created_at ASC LIMIT 1000`,
+          )
+          .all(wsId, wsId, req.authUser!.uid) as Record<string, unknown>[])
+      : (sqlite
+          .prepare(`SELECT * FROM messages WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1000`)
+          .all(wsId) as Record<string, unknown>[]);
 
     const custRows = sqlite
       .prepare(`SELECT * FROM customers WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 300`)
@@ -468,20 +748,29 @@ app.get(
       .prepare(`SELECT * FROM leads WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 300`)
       .all(wsId) as Record<string, unknown>[];
 
-    const ticketRows =
-      role === 'AGENT'
-        ? (sqlite
-            .prepare(
-              `SELECT * FROM support_tickets WHERE workspace_id = ? AND (assigned_agent_id = ? OR assigned_agent_id IS NULL) ORDER BY updated_at DESC LIMIT 200`,
-            )
-            .all(wsId, req.authUser!.uid) as Record<string, unknown>[])
-        : (sqlite
-            .prepare(`SELECT * FROM support_tickets WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 200`)
-            .all(wsId) as Record<string, unknown>[]);
+    const ticketRows = restrictToAgent
+      ? (sqlite
+          .prepare(
+            `SELECT * FROM support_tickets WHERE workspace_id = ? AND (assigned_agent_id = ? OR assigned_agent_id IS NULL) ORDER BY updated_at DESC LIMIT 200`,
+          )
+          .all(wsId, req.authUser!.uid) as Record<string, unknown>[])
+      : (sqlite
+          .prepare(`SELECT * FROM support_tickets WHERE workspace_id = ? ORDER BY updated_at DESC LIMIT 200`)
+          .all(wsId) as Record<string, unknown>[]);
 
-    const ticketMsgRows = sqlite
-      .prepare(`SELECT * FROM ticket_messages WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1000`)
-      .all(wsId) as Record<string, unknown>[];
+    const ticketMsgRows = restrictToAgent
+      ? (sqlite
+          .prepare(
+            `SELECT * FROM ticket_messages WHERE workspace_id = ?
+             AND ticket_id IN (
+               SELECT id FROM support_tickets WHERE workspace_id = ? AND (assigned_agent_id = ? OR assigned_agent_id IS NULL)
+             )
+             ORDER BY created_at ASC LIMIT 1000`,
+          )
+          .all(wsId, wsId, req.authUser!.uid) as Record<string, unknown>[])
+      : (sqlite
+          .prepare(`SELECT * FROM ticket_messages WHERE workspace_id = ? ORDER BY created_at ASC LIMIT 1000`)
+          .all(wsId) as Record<string, unknown>[]);
 
     const ruleRows = sqlite
       .prepare(`SELECT * FROM automation_rules WHERE workspace_id = ? ORDER BY created_at DESC`)
@@ -497,6 +786,28 @@ app.get(
 
     res.json({
       ...bundle,
+      knowledgeEntries: allKbRows.map((k) => ({
+        id: String(k.id),
+        workspaceId: String(k.workspace_id),
+        title: String(k.title),
+        category: String(k.category),
+        content: String(k.content),
+        status: String(k.status) as 'published' | 'draft',
+        createdBy: k.created_by ? String(k.created_by) : undefined,
+        createdAt: String(k.created_at),
+        updatedAt: String(k.updated_at),
+      })),
+      documents: allDocRows.map((d) => ({
+        id: String(d.id),
+        workspaceId: String(d.workspace_id),
+        fileName: String(d.file_name),
+        mimeType: String(d.mime_type),
+        sizeBytes: Number(d.size_bytes),
+        extractedText: d.extracted_text ? String(d.extracted_text) : undefined,
+        status: String(d.status) as 'processed' | 'failed',
+        errorMessage: d.error_message ? String(d.error_message) : undefined,
+        createdAt: String(d.created_at),
+      })),
       role: role || 'OWNER',
       members: members.map((m) => ({
         uid: String(m.uid),
@@ -648,6 +959,28 @@ app.put(
     const ts = nowIso();
     const { workspacePatch, business, ai, widget } = req.body || {};
 
+    if (business) {
+      const parsedBiz = businessSettingsPatchSchema.safeParse(business);
+      if (!parsedBiz.success) {
+        res.status(400).json({ error: parsedBiz.error.issues[0]?.message || 'Invalid business settings.' });
+        return;
+      }
+    }
+    if (ai) {
+      const parsedAi = aiConfigPatchSchema.safeParse(ai);
+      if (!parsedAi.success) {
+        res.status(400).json({ error: parsedAi.error.issues[0]?.message || 'Invalid AI configuration.' });
+        return;
+      }
+    }
+    if (widget) {
+      const parsedWidget = widgetConfigPatchSchema.safeParse(widget);
+      if (!parsedWidget.success) {
+        res.status(400).json({ error: parsedWidget.error.issues[0]?.message || 'Invalid widget configuration.' });
+        return;
+      }
+    }
+
     const nextWs = {
       ...bundle.workspace,
       name: typeof workspacePatch?.name === 'string' && workspacePatch.name.trim()
@@ -664,10 +997,20 @@ app.put(
       updatedAt: ts,
     };
 
-    const nextBiz = business ? { ...bundle.business, ...business, workspaceId: wsId, updatedAt: ts } : bundle.business;
-    const nextAi = ai ? { ...bundle.ai, ...ai, workspaceId: wsId, updatedAt: ts } : bundle.ai;
+    const nextBiz = business
+      ? { ...bundle.business, ...businessSettingsPatchSchema.parse(business), workspaceId: wsId, updatedAt: ts }
+      : bundle.business;
+    const nextAi = ai
+      ? { ...bundle.ai, ...aiConfigPatchSchema.parse(ai), workspaceId: wsId, updatedAt: ts }
+      : bundle.ai;
     const nextWidget = widget
-      ? { ...bundle.widget, ...widget, workspaceId: wsId, widgetId: bundle.workspace.widgetId, updatedAt: ts }
+      ? {
+          ...bundle.widget,
+          ...widgetConfigPatchSchema.parse(widget),
+          workspaceId: wsId,
+          widgetId: bundle.workspace.widgetId,
+          updatedAt: ts,
+        }
       : bundle.widget;
 
     upsertWorkspaceRuntime({
@@ -675,7 +1018,6 @@ app.put(
       business: nextBiz,
       ai: nextAi,
       widget: nextWidget,
-      subscription: bundle.subscription,
     });
 
     recordAudit(req.authUser!.uid, req.authUser!.email, 'workspace.settings_updated', 'workspace', wsId, wsId);
@@ -752,7 +1094,17 @@ app.delete(
   requireWorkspaceRole(['OWNER', 'ADMIN']),
   (req, res) => {
     const { workspaceId, entryId } = req.params;
-    sqlite.prepare(`DELETE FROM knowledge_entries WHERE id = ? AND workspace_id = ?`).run(entryId, workspaceId);
+    if (!isValidResourceId(entryId)) {
+      res.status(400).json({ error: 'Invalid knowledge entry identifier.' });
+      return;
+    }
+    const result = sqlite
+      .prepare(`DELETE FROM knowledge_entries WHERE id = ? AND workspace_id = ?`)
+      .run(entryId, workspaceId);
+    if (result.changes === 0) {
+      res.status(404).json({ error: 'Knowledge entry not found.' });
+      return;
+    }
     res.json({ ok: true });
   },
 );
@@ -831,8 +1183,8 @@ app.post(
   requireWorkspaceRole(['OWNER', 'ADMIN', 'AGENT']),
   async (req: AuthenticatedRequest, res) => {
     const { workspaceId, message, history, language, conversationId, isTest } = req.body || {};
-    if (typeof workspaceId !== 'string' || typeof message !== 'string' || !message.trim()) {
-      res.status(400).json({ error: 'Workspace ID and non-empty message are required.' });
+    if (!isValidResourceId(workspaceId) || typeof message !== 'string' || !message.trim() || message.length > 4000) {
+      res.status(400).json({ error: 'Valid workspace ID and message (1-4000 characters) are required.' });
       return;
     }
     const bundle = getWorkspaceSettingsBundle(workspaceId);
@@ -841,12 +1193,23 @@ app.post(
       return;
     }
 
-    // If tied to a real conversation, enforce HUMAN mode stop rule
+    const role = getWorkspaceMemberRole(workspaceId, req.authUser!.uid);
+    const restrictToAgent = role === 'AGENT' && !req.authUser!.isPlatformAdmin;
+
+    // If tied to a real conversation, enforce existence, AGENT isolation, and HUMAN mode stop rule
     if (conversationId && !isTest) {
       const conv = sqlite
-        .prepare(`SELECT mode FROM conversations WHERE id = ? AND workspace_id = ?`)
-        .get(String(conversationId), workspaceId) as { mode?: string } | undefined;
-      if (conv?.mode === 'HUMAN') {
+        .prepare(`SELECT mode, assigned_agent_id FROM conversations WHERE id = ? AND workspace_id = ?`)
+        .get(String(conversationId), workspaceId) as { mode?: string; assigned_agent_id?: string | null } | undefined;
+      if (!conv) {
+        res.status(404).json({ error: 'Conversation not found.' });
+        return;
+      }
+      if (restrictToAgent && conv.assigned_agent_id && conv.assigned_agent_id !== req.authUser!.uid) {
+        res.status(403).json({ error: 'You do not have access to this assigned conversation.' });
+        return;
+      }
+      if (conv.mode === 'HUMAN') {
         res.status(409).json({
           error: 'This conversation is currently in HUMAN mode. Restore AI mode before generating an AI reply.',
         });
@@ -891,35 +1254,73 @@ app.post(
 // ==================================================
 // CONVERSATIONS, CRM, LEADS, TICKETS, AUTOMATIONS, TEAM
 // ==================================================
+const conversationCreateSchema = z.object({
+  customerName: z.string().trim().max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  customerEmail: optionalEmailSchema.optional(),
+  channel: z.enum(['widget', 'dashboard_test', 'manual']).optional(),
+  language: z.enum(['English', 'Spanish', 'French', 'German']).optional(),
+  initialMessage: z.string().trim().max(VALIDATION_LIMITS.MESSAGE_MAX).optional(),
+});
+
 app.post(
   '/api/workspaces/:workspaceId/conversations',
   requireAuth,
   requireWorkspaceRole(['OWNER', 'ADMIN', 'AGENT']),
   (req: AuthenticatedRequest, res) => {
     const wsId = req.params.workspaceId;
-    const { customerName, customerEmail, channel, language, initialMessage } = req.body || {};
+    const parsed = conversationCreateSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid conversation payload.' });
+      return;
+    }
+    const { customerName, customerEmail, channel, language, initialMessage } = parsed.data;
+    const safeChannel = channel || 'manual';
+    const safeLang = language || 'English';
     const ts = nowIso();
     const convId = makeId('conv');
-    const name = typeof customerName === 'string' && customerName.trim() ? customerName.trim().slice(0, 120) : 'Customer';
-    const email = typeof customerEmail === 'string' && customerEmail.trim() ? customerEmail.trim().slice(0, 200) : undefined;
-    const cust = upsertCustomer(wsId, { name, email, source: channel === 'dashboard_test' ? 'AI Test Lab' : 'Manual Inbox' });
+    const name = customerName || 'Customer';
+    const email = customerEmail ? customerEmail.toLowerCase() : undefined;
+    const cust = upsertCustomer(wsId, { name, email, source: safeChannel === 'dashboard_test' ? 'AI Test Lab' : 'Manual Inbox' });
 
-    const lastMsg = typeof initialMessage === 'string' && initialMessage.trim() ? initialMessage.trim().slice(0, 1000) : 'Conversation started';
+    const lastMsg = initialMessage ? initialMessage.slice(0, VALIDATION_LIMITS.LAST_MESSAGE_MAX) : 'Conversation started';
 
     sqlite
       .prepare(
         `INSERT INTO conversations (id, workspace_id, customer_id, customer_name, customer_email, channel, mode, status, last_message, language, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, 'AI', 'open', ?, ?, ?, ?)`,
       )
-      .run(convId, wsId, cust.id, cust.name, cust.email ?? null, channel || 'manual', lastMsg, language || 'English', ts, ts);
+      .run(convId, wsId, cust.id, cust.name, cust.email ?? null, safeChannel, lastMsg, safeLang, ts, ts);
+
+    let initialMessageRecord:
+      | {
+          id: string;
+          conversationId: string;
+          workspaceId: string;
+          senderType: 'customer';
+          senderName: string;
+          content: string;
+          createdAt: string;
+        }
+      | undefined;
 
     if (typeof initialMessage === 'string' && initialMessage.trim()) {
+      const msgId = makeId('msg');
+      const msgContent = initialMessage.trim().slice(0, VALIDATION_LIMITS.MESSAGE_MAX);
       sqlite
         .prepare(
           `INSERT INTO messages (id, conversation_id, workspace_id, sender_type, sender_name, content, created_at)
            VALUES (?, ?, ?, 'customer', ?, ?, ?)`,
         )
-        .run(makeId('msg'), convId, wsId, cust.name, initialMessage.trim(), ts);
+        .run(msgId, convId, wsId, cust.name, msgContent, ts);
+      initialMessageRecord = {
+        id: msgId,
+        conversationId: convId,
+        workspaceId: wsId,
+        senderType: 'customer',
+        senderName: cust.name,
+        content: msgContent,
+        createdAt: ts,
+      };
     }
 
     res.status(201).json({
@@ -928,13 +1329,14 @@ app.post(
       customerId: cust.id,
       customerName: cust.name,
       customerEmail: cust.email,
-      channel: channel || 'manual',
+      channel: safeChannel,
       mode: 'AI',
       status: 'open',
       lastMessage: lastMsg,
-      language: language || 'English',
+      language: safeLang,
       createdAt: ts,
       updatedAt: ts,
+      initialMessageRecord,
     });
   },
 );
@@ -945,7 +1347,16 @@ app.patch(
   requireWorkspaceRole(['OWNER', 'ADMIN', 'AGENT']),
   (req: AuthenticatedRequest, res) => {
     const { workspaceId, conversationId } = req.params;
-    const { mode, status, assignedAgentId, assignedAgentName } = req.body || {};
+    const { mode, status, assignedAgentId } = req.body || {};
+    if (mode !== undefined && mode !== 'AI' && mode !== 'HUMAN') {
+      res.status(400).json({ error: 'Invalid conversation mode.' });
+      return;
+    }
+    if (status !== undefined && status !== 'open' && status !== 'resolved') {
+      res.status(400).json({ error: 'Invalid conversation status.' });
+      return;
+    }
+
     const existing = sqlite
       .prepare(`SELECT * FROM conversations WHERE id = ? AND workspace_id = ?`)
       .get(conversationId, workspaceId) as Record<string, unknown> | undefined;
@@ -954,9 +1365,32 @@ app.patch(
       return;
     }
 
+    const role = getWorkspaceMemberRole(workspaceId, req.authUser!.uid);
+    if (
+      role === 'AGENT' &&
+      !req.authUser!.isPlatformAdmin &&
+      existing.assigned_agent_id &&
+      existing.assigned_agent_id !== req.authUser!.uid
+    ) {
+      res.status(403).json({ error: 'You do not have permission to modify another agent’s assigned conversation.' });
+      return;
+    }
+
+    let nextAssigneeId = existing.assigned_agent_id ? String(existing.assigned_agent_id) : null;
+    let nextAssigneeName = existing.assigned_agent_name ? String(existing.assigned_agent_name) : null;
+    if (assignedAgentId !== undefined) {
+      const resolved = resolveWorkspaceAssignee(workspaceId, assignedAgentId);
+      if (resolved.ok === false) {
+        res.status(400).json({ error: resolved.error });
+        return;
+      }
+      nextAssigneeId = resolved.id;
+      nextAssigneeName = resolved.name;
+    }
+
     const ts = nowIso();
-    const nextMode = mode === 'AI' || mode === 'HUMAN' ? mode : String(existing.mode);
-    const nextStatus = status === 'open' || status === 'resolved' ? status : String(existing.status);
+    const nextMode = mode || String(existing.mode);
+    const nextStatus = status || String(existing.status);
     const resolvedAt = nextStatus === 'resolved' ? (existing.resolved_at ? String(existing.resolved_at) : ts) : null;
 
     sqlite
@@ -973,8 +1407,8 @@ app.patch(
       .run(
         nextMode,
         nextStatus,
-        assignedAgentId !== undefined ? assignedAgentId : existing.assigned_agent_id,
-        assignedAgentName !== undefined ? assignedAgentName : existing.assigned_agent_name,
+        nextAssigneeId,
+        nextAssigneeName,
         resolvedAt,
         ts,
         conversationId,
@@ -1018,23 +1452,51 @@ app.post(
       res.status(400).json({ error: 'Message content is required.' });
       return;
     }
+
+    const conv = sqlite
+      .prepare(`SELECT id, assigned_agent_id FROM conversations WHERE id = ? AND workspace_id = ?`)
+      .get(conversationId, workspaceId) as { id: string; assigned_agent_id: string | null } | undefined;
+    if (!conv) {
+      res.status(404).json({ error: 'Conversation not found.' });
+      return;
+    }
+
+    const role = getWorkspaceMemberRole(workspaceId, req.authUser!.uid);
+    if (
+      role === 'AGENT' &&
+      !req.authUser!.isPlatformAdmin &&
+      conv.assigned_agent_id &&
+      conv.assigned_agent_id !== req.authUser!.uid
+    ) {
+      res.status(403).json({ error: 'You do not have permission to post to another agent’s assigned conversation.' });
+      return;
+    }
+
     const validTypes = ['customer', 'ai', 'agent', 'internal_note', 'system'];
-    const sType = validTypes.includes(senderType) ? senderType : 'agent';
+    if (senderType !== undefined && !validTypes.includes(senderType)) {
+      res.status(400).json({ error: 'Invalid message senderType.' });
+      return;
+    }
+    const sType = senderType || 'agent';
     const ts = nowIso();
     const msgId = makeId('msg');
+    const cleanSender = typeof senderName === 'string' && senderName.trim()
+      ? senderName.trim().slice(0, VALIDATION_LIMITS.NAME_MAX)
+      : req.authUser!.fullName;
+    const cleanContent = content.trim().slice(0, VALIDATION_LIMITS.MESSAGE_MAX);
 
     sqlite
       .prepare(
         `INSERT INTO messages (id, conversation_id, workspace_id, sender_type, sender_name, content, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(msgId, conversationId, workspaceId, sType, senderName || req.authUser!.fullName, content.trim().slice(0, 8000), ts);
+      .run(msgId, conversationId, workspaceId, sType, cleanSender, cleanContent, ts);
 
     // Internal notes NEVER update public last_message
     if (sType !== 'internal_note') {
       sqlite
         .prepare(`UPDATE conversations SET last_message = ?, updated_at = ? WHERE id = ? AND workspace_id = ?`)
-        .run(content.trim().slice(0, 1000), ts, conversationId, workspaceId);
+        .run(cleanContent.slice(0, 1000), ts, conversationId, workspaceId);
     }
 
     res.status(201).json({
@@ -1042,12 +1504,39 @@ app.post(
       conversationId,
       workspaceId,
       senderType: sType,
-      senderName: senderName || req.authUser!.fullName,
-      content: content.trim().slice(0, 8000),
+      senderName: cleanSender,
+      content: cleanContent,
       createdAt: ts,
     });
   },
 );
+
+const customerCreateSchema = z.object({
+  name: z.string().trim().min(1, 'Customer name is required.').max(VALIDATION_LIMITS.NAME_MAX),
+  email: optionalEmailSchema.optional(),
+  phone: z.string().trim().max(VALIDATION_LIMITS.PHONE_MAX).optional(),
+  company: z.string().trim().max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  source: z.string().trim().max(80).optional(),
+  notes: z.string().trim().max(4000).optional(),
+});
+
+const customerUpdateSchema = z.object({
+  name: z.string().trim().min(1, 'Customer name cannot be empty.').max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  email: optionalEmailSchema.optional(),
+  phone: z.string().trim().max(VALIDATION_LIMITS.PHONE_MAX).optional(),
+  company: z.string().trim().max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  notes: z.string().trim().max(4000).optional(),
+});
+
+const leadCreateSchema = z.object({
+  name: z.string().trim().min(1, 'Lead name is required.').max(VALIDATION_LIMITS.NAME_MAX),
+  email: optionalEmailSchema.optional(),
+  phone: z.string().trim().max(VALIDATION_LIMITS.PHONE_MAX).optional(),
+  company: z.string().trim().max(VALIDATION_LIMITS.NAME_MAX).optional(),
+  inquiry: z.string().trim().min(1, 'Lead inquiry is required.').max(VALIDATION_LIMITS.DESCRIPTION_MAX),
+  productInterest: z.string().trim().max(VALIDATION_LIMITS.TITLE_MAX).optional(),
+  source: z.string().trim().max(80).optional(),
+});
 
 app.post(
   '/api/workspaces/:workspaceId/customers',
@@ -1055,21 +1544,23 @@ app.post(
   requireWorkspaceRole(['OWNER', 'ADMIN']),
   (req, res) => {
     const wsId = req.params.workspaceId;
-    const { name, email, phone, company, source, notes } = req.body || {};
-    if (typeof name !== 'string' || !name.trim()) {
-      res.status(400).json({ error: 'Customer name is required.' });
+    const parsed = customerCreateSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid customer payload.' });
       return;
     }
+    const { name, email, phone, company, source, notes } = parsed.data;
+    const cleanEmail = email ? email.toLowerCase() : undefined;
     const cust = upsertCustomer(wsId, {
       name,
-      email,
-      phone,
-      company,
+      email: cleanEmail,
+      phone: phone || undefined,
+      company: company || undefined,
       source: source || 'Manual Entry',
     });
-    if (typeof notes === 'string' && notes.trim()) {
-      sqlite.prepare(`UPDATE customers SET notes = ? WHERE id = ? AND workspace_id = ?`).run(notes.trim(), cust.id, wsId);
-      cust.notes = notes.trim();
+    if (notes) {
+      sqlite.prepare(`UPDATE customers SET notes = ? WHERE id = ? AND workspace_id = ?`).run(notes, cust.id, wsId);
+      cust.notes = notes;
     }
     res.status(201).json(cust);
   },
@@ -1081,14 +1572,32 @@ app.put(
   requireWorkspaceRole(['OWNER', 'ADMIN']),
   (req, res) => {
     const { workspaceId, customerId } = req.params;
-    const { name, email, phone, company, notes } = req.body || {};
+    if (!isValidResourceId(customerId)) {
+      res.status(400).json({ error: 'Invalid customer identifier.' });
+      return;
+    }
+    const parsed = customerUpdateSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid customer update payload.' });
+      return;
+    }
+    const { name, email, phone, company, notes } = parsed.data;
     const ts = nowIso();
     const resUpd = sqlite
       .prepare(
         `UPDATE customers SET name = COALESCE(?, name), email = ?, phone = ?, company = ?, notes = ?, updated_at = ?
          WHERE id = ? AND workspace_id = ?`,
       )
-      .run(name || null, email || null, phone || null, company || null, notes ?? null, ts, customerId, workspaceId);
+      .run(
+        name || null,
+        email ? email.toLowerCase() : null,
+        phone || null,
+        company || null,
+        notes ?? null,
+        ts,
+        customerId,
+        workspaceId,
+      );
     if (resUpd.changes === 0) {
       res.status(404).json({ error: 'Customer not found.' });
       return;
@@ -1103,32 +1612,53 @@ app.post(
   requireWorkspaceRole(['OWNER', 'ADMIN']),
   (req, res) => {
     const wsId = req.params.workspaceId;
-    const { name, email, phone, company, inquiry, productInterest, source } = req.body || {};
-    if (typeof name !== 'string' || !name.trim() || typeof inquiry !== 'string' || !inquiry.trim()) {
-      res.status(400).json({ error: 'Lead name and inquiry are required.' });
+    const parsed = leadCreateSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid lead payload.' });
       return;
     }
+    const { name, email, phone, company, inquiry, productInterest, source } = parsed.data;
+    const cleanEmail = email ? email.toLowerCase() : undefined;
     const ts = nowIso();
     const id = makeId('lead');
-    const cust = upsertCustomer(wsId, { name, email, phone, company, source: source || 'Lead Intake' });
+    const cust = upsertCustomer(wsId, {
+      name,
+      email: cleanEmail,
+      phone: phone || undefined,
+      company: company || undefined,
+      source: source || 'Lead Intake',
+    });
 
     sqlite
       .prepare(
         `INSERT INTO leads (id, workspace_id, customer_id, name, email, phone, company, inquiry, product_interest, source, status, notes, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'New', '', ?, ?)`,
       )
-      .run(id, wsId, cust.id, name.trim(), email || null, phone || null, company || null, inquiry.trim(), productInterest || null, source || 'Manual', ts, ts);
+      .run(
+        id,
+        wsId,
+        cust.id,
+        name,
+        cleanEmail ?? null,
+        phone || null,
+        company || null,
+        inquiry,
+        productInterest || null,
+        source || 'Manual',
+        ts,
+        ts,
+      );
 
     runAutomationsForEvent({
       workspaceId: wsId,
       trigger: 'lead_created',
       eventKey: `lead_${id}`,
       payload: {
-        customerName: name.trim(),
-        customerEmail: email,
+        customerName: name,
+        customerEmail: cleanEmail,
         customerPhone: phone,
         company,
-        inquiry: inquiry.trim(),
+        inquiry,
         source: source || 'Manual',
       },
     });
@@ -1137,11 +1667,11 @@ app.post(
       id,
       workspaceId: wsId,
       customerId: cust.id,
-      name: name.trim(),
-      email,
+      name,
+      email: cleanEmail,
       phone,
       company,
-      inquiry: inquiry.trim(),
+      inquiry,
       productInterest,
       source: source || 'Manual',
       status: 'New',
@@ -1151,6 +1681,25 @@ app.post(
   },
 );
 
+const VALID_LEAD_STATUSES = ['New', 'Contacted', 'Qualified', 'Converted', 'Lost'] as const;
+const VALID_TICKET_PRIORITIES = ['Low', 'Normal', 'High', 'Urgent'] as const;
+const VALID_TICKET_STATUSES = ['Open', 'In Progress', 'Waiting for Customer', 'Resolved', 'Closed'] as const;
+const VALID_AUTOMATION_TRIGGERS = [
+  'lead_created',
+  'human_escalation',
+  'ticket_created',
+  'conversation_resolved',
+  'customer_inquiry',
+] as const;
+const VALID_AUTOMATION_OPERATORS = ['always', 'equals', 'contains'] as const;
+const VALID_AUTOMATION_ACTIONS = [
+  'notify_owner',
+  'create_crm_record',
+  'assign_agent',
+  'create_escalation',
+  'record_resolution',
+] as const;
+
 app.patch(
   '/api/workspaces/:workspaceId/leads/:leadId',
   requireAuth,
@@ -1158,6 +1707,14 @@ app.patch(
   (req, res) => {
     const { workspaceId, leadId } = req.params;
     const { status, notes } = req.body || {};
+    if (status !== undefined && !VALID_LEAD_STATUSES.includes(status)) {
+      res.status(400).json({ error: 'Invalid lead status.' });
+      return;
+    }
+    if (notes !== undefined && (typeof notes !== 'string' || notes.length > 4000)) {
+      res.status(400).json({ error: 'Lead notes must be a string up to 4000 characters.' });
+      return;
+    }
     const ts = nowIso();
     const result = sqlite
       .prepare(`UPDATE leads SET status = COALESCE(?, status), notes = COALESCE(?, notes), updated_at = ? WHERE id = ? AND workspace_id = ?`)
@@ -1170,22 +1727,49 @@ app.patch(
   },
 );
 
+const ticketCreateSchema = z.object({
+  customerName: z.string().trim().min(1, 'Customer name is required.').max(VALIDATION_LIMITS.NAME_MAX),
+  customerEmail: optionalEmailSchema.optional(),
+  subject: z.string().trim().min(1, 'Ticket subject is required.').max(VALIDATION_LIMITS.TITLE_MAX),
+  description: z.string().trim().max(VALIDATION_LIMITS.DESCRIPTION_MAX).optional(),
+  priority: z.enum(VALID_TICKET_PRIORITIES).optional(),
+  conversationId: z.string().trim().max(VALIDATION_LIMITS.ID_MAX).optional(),
+});
+
 app.post(
   '/api/workspaces/:workspaceId/tickets',
   requireAuth,
   requireWorkspaceRole(['OWNER', 'ADMIN', 'AGENT']),
   (req: AuthenticatedRequest, res) => {
     const wsId = req.params.workspaceId;
-    const { customerName, customerEmail, subject, description, priority, conversationId } = req.body || {};
-    if (typeof customerName !== 'string' || !customerName.trim() || typeof subject !== 'string' || !subject.trim()) {
-      res.status(400).json({ error: 'Customer name and ticket subject are required.' });
+    const parsed = ticketCreateSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid ticket payload.' });
       return;
+    }
+    const { customerName, customerEmail, subject, description, priority, conversationId } = parsed.data;
+    if (conversationId) {
+      if (!isValidResourceId(conversationId)) {
+        res.status(400).json({ error: 'Invalid conversation identifier.' });
+        return;
+      }
+      const convExists = sqlite
+        .prepare(`SELECT id FROM conversations WHERE id = ? AND workspace_id = ?`)
+        .get(conversationId, wsId);
+      if (!convExists) {
+        res.status(404).json({ error: 'Linked conversation not found in this workspace.' });
+        return;
+      }
     }
     const ts = nowIso();
     const id = makeId('tkt');
     const countRow = sqlite.prepare(`SELECT COUNT(*) as c FROM support_tickets WHERE workspace_id = ?`).get(wsId) as { c: number };
     const ticketNumber = `SF-${1001 + Number(countRow.c || 0)}`;
-    const cust = upsertCustomer(wsId, { name: customerName.trim(), email: customerEmail, source: 'Support Ticket' });
+    const cleanEmail = customerEmail ? customerEmail.toLowerCase() : undefined;
+    const cust = upsertCustomer(wsId, { name: customerName, email: cleanEmail, source: 'Support Ticket' });
+    const safePriority = priority || 'Normal';
+    const cleanSubject = subject;
+    const cleanDesc = description || subject;
 
     sqlite
       .prepare(
@@ -1198,16 +1782,16 @@ app.post(
         ticketNumber,
         conversationId || null,
         cust.id,
-        customerName.trim(),
-        customerEmail || null,
-        subject.trim(),
-        (description || subject).trim(),
-        priority || 'Normal',
+        cust.name,
+        cust.email ?? null,
+        cleanSubject,
+        cleanDesc,
+        safePriority,
         ts,
         ts,
       );
 
-    createNotificationRow(wsId, 'new_ticket', `New Ticket ${ticketNumber}`, `${customerName.trim()}: ${subject.trim()}`);
+    createNotificationRow(wsId, 'new_ticket', `New Ticket ${ticketNumber}`, `${cust.name}: ${cleanSubject}`);
     runAutomationsForEvent({
       workspaceId: wsId,
       trigger: 'ticket_created',
@@ -1215,9 +1799,9 @@ app.post(
       payload: {
         ticketId: id,
         ticketNumber,
-        customerName: customerName.trim(),
-        subject: subject.trim(),
-        priority: priority || 'Normal',
+        customerName: cust.name,
+        subject: cleanSubject,
+        priority: safePriority,
       },
     });
 
@@ -1226,11 +1810,11 @@ app.post(
       workspaceId: wsId,
       ticketNumber,
       customerId: cust.id,
-      customerName: customerName.trim(),
-      customerEmail,
-      subject: subject.trim(),
-      description: (description || subject).trim(),
-      priority: priority || 'Normal',
+      customerName: cust.name,
+      customerEmail: cust.email,
+      subject: cleanSubject,
+      description: cleanDesc,
+      priority: safePriority,
       status: 'Open',
       createdAt: ts,
       updatedAt: ts,
@@ -1242,25 +1826,69 @@ app.patch(
   '/api/workspaces/:workspaceId/tickets/:ticketId',
   requireAuth,
   requireWorkspaceRole(['OWNER', 'ADMIN', 'AGENT']),
-  (req, res) => {
+  (req: AuthenticatedRequest, res) => {
     const { workspaceId, ticketId } = req.params;
-    const { status, priority, assignedAgentId, assignedAgentName } = req.body || {};
-    const ts = nowIso();
-    const result = sqlite
-      .prepare(
-        `UPDATE support_tickets SET
-           status = COALESCE(?, status),
-           priority = COALESCE(?, priority),
-           assigned_agent_id = COALESCE(?, assigned_agent_id),
-           assigned_agent_name = COALESCE(?, assigned_agent_name),
-           updated_at = ?
-         WHERE id = ? AND workspace_id = ?`,
-      )
-      .run(status || null, priority || null, assignedAgentId || null, assignedAgentName || null, ts, ticketId, workspaceId);
-    if (result.changes === 0) {
+    const { status, priority, assignedAgentId } = req.body || {};
+    if (status !== undefined && !VALID_TICKET_STATUSES.includes(status)) {
+      res.status(400).json({ error: 'Invalid ticket status.' });
+      return;
+    }
+    if (priority !== undefined && !VALID_TICKET_PRIORITIES.includes(priority)) {
+      res.status(400).json({ error: 'Invalid ticket priority.' });
+      return;
+    }
+
+    const existing = sqlite
+      .prepare('SELECT * FROM support_tickets WHERE id = ? AND workspace_id = ?')
+      .get(ticketId, workspaceId) as Record<string, unknown> | undefined;
+    if (!existing) {
       res.status(404).json({ error: 'Support ticket not found.' });
       return;
     }
+
+    const role = getWorkspaceMemberRole(workspaceId, req.authUser!.uid);
+    if (
+      role === 'AGENT' &&
+      !req.authUser!.isPlatformAdmin &&
+      existing.assigned_agent_id &&
+      existing.assigned_agent_id !== req.authUser!.uid
+    ) {
+      res.status(403).json({ error: 'You do not have permission to modify another agent’s assigned ticket.' });
+      return;
+    }
+
+    let nextAssigneeId = existing.assigned_agent_id ? String(existing.assigned_agent_id) : null;
+    let nextAssigneeName = existing.assigned_agent_name ? String(existing.assigned_agent_name) : null;
+    if (assignedAgentId !== undefined) {
+      const resolved = resolveWorkspaceAssignee(workspaceId, assignedAgentId);
+      if (resolved.ok === false) {
+        res.status(400).json({ error: resolved.error });
+        return;
+      }
+      nextAssigneeId = resolved.id;
+      nextAssigneeName = resolved.name;
+    }
+
+    const ts = nowIso();
+    sqlite
+      .prepare(
+        `UPDATE support_tickets SET
+           status = ?,
+           priority = ?,
+           assigned_agent_id = ?,
+           assigned_agent_name = ?,
+           updated_at = ?
+         WHERE id = ? AND workspace_id = ?`,
+      )
+      .run(
+        status || existing.status,
+        priority || existing.priority,
+        nextAssigneeId,
+        nextAssigneeName,
+        ts,
+        ticketId,
+        workspaceId,
+      );
     res.json({ ok: true, updatedAt: ts });
   },
 );
@@ -1276,14 +1904,33 @@ app.post(
       res.status(400).json({ error: 'Ticket note/reply content is required.' });
       return;
     }
+    const ticket = sqlite
+      .prepare(`SELECT id, assigned_agent_id FROM support_tickets WHERE id = ? AND workspace_id = ?`)
+      .get(ticketId, workspaceId) as { id: string; assigned_agent_id: string | null } | undefined;
+    if (!ticket) {
+      res.status(404).json({ error: 'Support ticket not found.' });
+      return;
+    }
+    const role = getWorkspaceMemberRole(workspaceId, req.authUser!.uid);
+    if (
+      role === 'AGENT' &&
+      !req.authUser!.isPlatformAdmin &&
+      ticket.assigned_agent_id &&
+      ticket.assigned_agent_id !== req.authUser!.uid
+    ) {
+      res.status(403).json({ error: 'You do not have permission to post to another agent’s assigned ticket.' });
+      return;
+    }
+
     const ts = nowIso();
     const id = makeId('tmsg');
+    const cleanContent = content.trim().slice(0, VALIDATION_LIMITS.MESSAGE_MAX);
     sqlite
       .prepare(
         `INSERT INTO ticket_messages (id, ticket_id, workspace_id, author_name, is_internal, content, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, ticketId, workspaceId, req.authUser!.fullName, isInternal ? 1 : 0, content.trim(), ts);
+      .run(id, ticketId, workspaceId, req.authUser!.fullName, isInternal ? 1 : 0, cleanContent, ts);
     sqlite.prepare(`UPDATE support_tickets SET updated_at = ? WHERE id = ? AND workspace_id = ?`).run(ts, ticketId, workspaceId);
     res.status(201).json({
       id,
@@ -1291,7 +1938,7 @@ app.post(
       workspaceId,
       authorName: req.authUser!.fullName,
       isInternal: Boolean(isInternal),
-      content: content.trim(),
+      content: cleanContent,
       createdAt: ts,
     });
   },
@@ -1305,8 +1952,21 @@ app.post(
   (req, res) => {
     const wsId = req.params.workspaceId;
     const { name, trigger, conditionField, conditionOperator, conditionValue, action, actionTarget, enabled } = req.body || {};
-    if (typeof name !== 'string' || !name.trim()) {
-      res.status(400).json({ error: 'Automation rule name is required.' });
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 160) {
+      res.status(400).json({ error: 'Automation rule name (1-160 characters) is required.' });
+      return;
+    }
+    if (!VALID_AUTOMATION_TRIGGERS.includes(trigger)) {
+      res.status(400).json({ error: 'Invalid automation trigger.' });
+      return;
+    }
+    const safeOp = conditionOperator ?? 'always';
+    if (!VALID_AUTOMATION_OPERATORS.includes(safeOp)) {
+      res.status(400).json({ error: 'Invalid automation condition operator.' });
+      return;
+    }
+    if (!VALID_AUTOMATION_ACTIONS.includes(action)) {
+      res.status(400).json({ error: 'Invalid automation action.' });
       return;
     }
     const id = makeId('rule');
@@ -1321,11 +1981,11 @@ app.post(
         wsId,
         name.trim(),
         trigger,
-        conditionField || null,
-        conditionOperator || 'always',
-        conditionValue || null,
+        typeof conditionField === 'string' && conditionField.trim() ? conditionField.trim().slice(0, 80) : null,
+        safeOp,
+        typeof conditionValue === 'string' && conditionValue.trim() ? conditionValue.trim().slice(0, 200) : null,
         action,
-        actionTarget || null,
+        typeof actionTarget === 'string' && actionTarget.trim() ? actionTarget.trim().slice(0, 120) : null,
         enabled === false ? 0 : 1,
         ts,
         ts,
@@ -1336,7 +1996,7 @@ app.post(
       name: name.trim(),
       trigger,
       conditionField,
-      conditionOperator: conditionOperator || 'always',
+      conditionOperator: safeOp,
       conditionValue,
       action,
       actionTarget,
@@ -1354,6 +2014,18 @@ app.patch(
   (req, res) => {
     const { workspaceId, ruleId } = req.params;
     const { name, enabled, trigger, conditionField, conditionOperator, conditionValue, action, actionTarget } = req.body || {};
+    if (trigger !== undefined && !VALID_AUTOMATION_TRIGGERS.includes(trigger)) {
+      res.status(400).json({ error: 'Invalid automation trigger.' });
+      return;
+    }
+    if (conditionOperator !== undefined && !VALID_AUTOMATION_OPERATORS.includes(conditionOperator)) {
+      res.status(400).json({ error: 'Invalid automation condition operator.' });
+      return;
+    }
+    if (action !== undefined && !VALID_AUTOMATION_ACTIONS.includes(action)) {
+      res.status(400).json({ error: 'Invalid automation action.' });
+      return;
+    }
     const ts = nowIso();
     const resUpd = sqlite
       .prepare(
@@ -1370,7 +2042,7 @@ app.patch(
          WHERE id = ? AND workspace_id = ?`,
       )
       .run(
-        name || null,
+        typeof name === 'string' && name.trim() ? name.trim().slice(0, 160) : null,
         trigger || null,
         conditionField !== undefined ? conditionField : null,
         conditionOperator || null,
@@ -1396,7 +2068,17 @@ app.delete(
   requireWorkspaceRole(['OWNER', 'ADMIN']),
   (req, res) => {
     const { workspaceId, ruleId } = req.params;
-    sqlite.prepare(`DELETE FROM automation_rules WHERE id = ? AND workspace_id = ?`).run(ruleId, workspaceId);
+    if (!isValidResourceId(ruleId)) {
+      res.status(400).json({ error: 'Invalid automation rule identifier.' });
+      return;
+    }
+    const result = sqlite
+      .prepare(`DELETE FROM automation_rules WHERE id = ? AND workspace_id = ?`)
+      .run(ruleId, workspaceId);
+    if (result.changes === 0) {
+      res.status(404).json({ error: 'Automation rule not found.' });
+      return;
+    }
     res.json({ ok: true });
   },
 );
@@ -1408,19 +2090,25 @@ app.post(
   (req, res) => {
     const wsId = req.params.workspaceId;
     const { trigger, eventKey, payload } = req.body || {};
-    if (!trigger || !eventKey) {
-      res.status(400).json({ error: 'trigger and eventKey are required.' });
+    if (!trigger || !eventKey || !VALID_AUTOMATION_TRIGGERS.includes(trigger)) {
+      res.status(400).json({ error: 'Valid trigger and eventKey are required.' });
       return;
     }
     const logs = runAutomationsForEvent({
       workspaceId: wsId,
       trigger,
-      eventKey: String(eventKey),
-      payload: payload || {},
+      eventKey: String(eventKey).slice(0, 160),
+      payload: payload && typeof payload === 'object' ? payload : {},
     });
     res.json({ logs });
   },
 );
+
+const teamInviteSchema = z.object({
+  fullName: z.string().trim().min(1, 'Full name is required.').max(VALIDATION_LIMITS.NAME_MAX),
+  email: z.string().trim().email('Valid email address is required.').max(VALIDATION_LIMITS.EMAIL_MAX),
+  role: z.enum(['ADMIN', 'AGENT']).optional(),
+});
 
 // Team Management (Strictly OWNER-only for inviting/modifying roles)
 app.post(
@@ -1429,13 +2117,14 @@ app.post(
   requireWorkspaceRole(['OWNER']),
   (req: AuthenticatedRequest, res) => {
     const wsId = req.params.workspaceId;
-    const { fullName, email, role } = req.body || {};
-    if (typeof fullName !== 'string' || !fullName.trim() || typeof email !== 'string' || !email.includes('@')) {
-      res.status(400).json({ error: 'Valid full name and email are required.' });
+    const parsed = teamInviteSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Valid full name, email, and role are required.' });
       return;
     }
-    const targetRole: UserRole = role === 'ADMIN' || role === 'AGENT' ? role : 'AGENT';
-    const normalizedEmail = email.trim().toLowerCase();
+    const { fullName, email, role } = parsed.data;
+    const targetRole: UserRole = role || 'AGENT';
+    const normalizedEmail = email.toLowerCase();
     const ts = nowIso();
 
     const existingUser = sqlite.prepare(`SELECT uid, full_name FROM users WHERE email = ?`).get(normalizedEmail) as
@@ -1488,6 +2177,19 @@ app.patch(
   (req: AuthenticatedRequest, res) => {
     const { workspaceId, memberUid } = req.params;
     const { role, status } = req.body || {};
+    if (role !== undefined && role !== 'ADMIN' && role !== 'AGENT') {
+      res.status(400).json({ error: 'Member role must be ADMIN or AGENT.' });
+      return;
+    }
+    if (status !== undefined && status !== 'active' && status !== 'invited' && status !== 'disabled') {
+      res.status(400).json({ error: 'Invalid member status.' });
+      return;
+    }
+    const ws = sqlite.prepare(`SELECT owner_id FROM workspaces WHERE id = ?`).get(workspaceId) as { owner_id: string } | undefined;
+    if (ws && ws.owner_id === memberUid) {
+      res.status(400).json({ error: 'Workspace owner role and active status cannot be modified.' });
+      return;
+    }
     const ts = nowIso();
     const result = sqlite
       .prepare(`UPDATE workspace_members SET role = COALESCE(?, role), status = COALESCE(?, status), updated_at = ? WHERE workspace_id = ? AND uid = ?`)
@@ -1507,11 +2209,23 @@ app.delete(
   requireWorkspaceRole(['OWNER']),
   (req: AuthenticatedRequest, res) => {
     const { workspaceId, memberUid } = req.params;
-    if (memberUid === req.authUser!.uid) {
-      res.status(400).json({ error: 'Workspace owners cannot remove themselves.' });
+    if (!isValidResourceId(memberUid)) {
+      res.status(400).json({ error: 'Invalid team member identifier.' });
       return;
     }
-    sqlite.prepare(`DELETE FROM workspace_members WHERE workspace_id = ? AND uid = ?`).run(workspaceId, memberUid);
+    const ws = sqlite.prepare(`SELECT owner_id FROM workspaces WHERE id = ?`).get(workspaceId) as { owner_id: string } | undefined;
+    if (memberUid === req.authUser!.uid || (ws && ws.owner_id === memberUid)) {
+      res.status(400).json({ error: 'Workspace owners cannot be removed.' });
+      return;
+    }
+    const result = sqlite
+      .prepare(`DELETE FROM workspace_members WHERE workspace_id = ? AND uid = ?`)
+      .run(workspaceId, memberUid);
+    if (result.changes === 0) {
+      res.status(404).json({ error: 'Team member not found.' });
+      return;
+    }
+    recordAudit(req.authUser!.uid, req.authUser!.email, 'team.removed', 'workspace_member', memberUid, workspaceId);
     res.json({ ok: true });
   },
 );
@@ -1522,49 +2236,18 @@ app.patch(
   requireWorkspaceRole(['OWNER', 'ADMIN', 'AGENT']),
   (req, res) => {
     const { workspaceId, notifId } = req.params;
-    sqlite.prepare(`UPDATE notifications SET read = 1 WHERE id = ? AND workspace_id = ?`).run(notifId, workspaceId);
+    if (!isValidResourceId(notifId)) {
+      res.status(400).json({ error: 'Invalid notification identifier.' });
+      return;
+    }
+    const result = sqlite
+      .prepare(`UPDATE notifications SET read = 1 WHERE id = ? AND workspace_id = ?`)
+      .run(notifId, workspaceId);
+    if (result.changes === 0) {
+      res.status(404).json({ error: 'Notification not found.' });
+      return;
+    }
     res.json({ ok: true });
-  },
-);
-
-app.put(
-  '/api/workspaces/:workspaceId/subscription',
-  requireAuth,
-  requireWorkspaceRole(['OWNER']),
-  (req, res) => {
-    const wsId = req.params.workspaceId;
-    const plan = req.body?.plan as PlanTier;
-    if (!plan || !(plan in PLAN_CATALOG)) {
-      res.status(400).json({ error: 'Invalid subscription plan.' });
-      return;
-    }
-    const stripeConfigured = Boolean((process.env.STRIPE_SECRET_KEY || '').trim());
-    if (!stripeConfigured) {
-      res.status(503).json({
-        error: 'Live billing requires STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET to be configured on the server. No charge was processed.',
-        stripeConfigured: false,
-      });
-      return;
-    }
-    const bundle = getWorkspaceSettingsBundle(wsId);
-    if (!bundle) {
-      res.status(404).json({ error: 'Workspace not found.' });
-      return;
-    }
-    const nextSub = {
-      ...bundle.subscription,
-      plan,
-      monthlyConversationLimit: PLAN_CATALOG[plan].monthlyConversationLimit,
-      updatedAt: nowIso(),
-    };
-    upsertWorkspaceRuntime({
-      workspace: bundle.workspace,
-      business: bundle.business,
-      ai: bundle.ai,
-      widget: bundle.widget,
-      subscription: nextSub,
-    });
-    res.json({ subscription: nextSub });
   },
 );
 
@@ -1648,6 +2331,15 @@ app.post('/api/widget/handoff', rateLimit('widget_handoff', 20, 60_000), (req, r
   const ts = nowIso();
   let convId = typeof conversationId === 'string' && VALIDATION_LIMITS.ID_PATTERN.test(conversationId) ? conversationId : '';
 
+  if (convId) {
+    const existingConv = sqlite
+      .prepare('SELECT id FROM conversations WHERE id = ? AND workspace_id = ?')
+      .get(convId, wsId);
+    if (!existingConv) {
+      convId = '';
+    }
+  }
+
   if (!convId) {
     convId = makeId('conv');
     const cust = upsertCustomer(wsId, {
@@ -1714,11 +2406,6 @@ app.post('/api/widget/chat', rateLimit('widget_chat', 30, 60_000), async (req, r
   }
 
   const wsId = bundle.workspace.id;
-  if (bundle.subscription.conversationsUsed >= bundle.subscription.monthlyConversationLimit) {
-    res.status(429).json({ error: 'Workspace monthly conversation quota reached.' });
-    return;
-  }
-
   const ts = nowIso();
   const cleanName = typeof customerName === 'string' && customerName.trim() ? customerName.trim().slice(0, 120) : 'Website Visitor';
   const cleanEmail = typeof customerEmail === 'string' && customerEmail.includes('@') ? customerEmail.trim().slice(0, 200) : undefined;
@@ -1754,12 +2441,6 @@ app.post('/api/widget/chat', rateLimit('widget_chat', 30, 60_000), async (req, r
          VALUES (?, ?, ?, ?, ?, 'widget', 'AI', 'open', ?, ?, ?, ?)`,
       )
       .run(convId, wsId, customerId, cust.name, cust.email ?? null, message.trim().slice(0, 1000), prefLang, ts, ts);
-
-    // Increment conversation usage
-    bundle.subscription.conversationsUsed += 1;
-    sqlite
-      .prepare(`UPDATE workspace_settings SET subscription_json = ?, updated_at = ? WHERE workspace_id = ?`)
-      .run(JSON.stringify(bundle.subscription), ts, wsId);
 
     runAutomationsForEvent({
       workspaceId: wsId,
@@ -2067,9 +2748,8 @@ app.get('/api/admin/overview', requireAuth, requirePlatformAdmin, (_req, res) =>
 
   const workspaces = sqlite
     .prepare(
-      `SELECT w.*, ws.subscription_json
+      `SELECT w.*, (SELECT COUNT(*) FROM conversations c WHERE c.workspace_id = w.id) as conv_count
        FROM workspaces w
-       LEFT JOIN workspace_settings ws ON ws.workspace_id = w.id
        ORDER BY w.created_at DESC LIMIT 200`,
     )
     .all() as Record<string, unknown>[];
@@ -2104,22 +2784,16 @@ app.get('/api/admin/overview', requireAuth, requirePlatformAdmin, (_req, res) =>
       authProvider: String(u.auth_provider),
       createdAt: String(u.created_at),
     })),
-    workspaces: workspaces.map((w) => {
-      const sub = w.subscription_json ? JSON.parse(String(w.subscription_json)) : null;
-      return {
-        id: String(w.id),
-        name: String(w.name),
-        ownerId: String(w.owner_id),
-        widgetId: String(w.widget_id),
-        isDemo: Boolean(w.is_demo),
-        status: String(w.status),
-        plan: sub?.plan || 'starter',
-        subscriptionStatus: sub?.status || 'trialing',
-        conversationsUsed: sub?.conversationsUsed || 0,
-        monthlyConversationLimit: sub?.monthlyConversationLimit || 500,
-        createdAt: String(w.created_at),
-      };
-    }),
+    workspaces: workspaces.map((w) => ({
+      id: String(w.id),
+      name: String(w.name),
+      ownerId: String(w.owner_id),
+      widgetId: String(w.widget_id),
+      isDemo: Boolean(w.is_demo),
+      status: String(w.status),
+      conversationsCount: Number(w.conv_count || 0),
+      createdAt: String(w.created_at),
+    })),
     demoRequests: demoRequests.map((r) => ({
       id: String(r.id),
       name: String(r.name),
@@ -2145,24 +2819,60 @@ app.get('/api/admin/overview', requireAuth, requirePlatformAdmin, (_req, res) =>
 
 app.patch('/api/admin/users/:uid', requireAuth, requirePlatformAdmin, (req: AuthenticatedRequest, res) => {
   const { uid } = req.params;
-  const status = req.body?.status === 'suspended' ? 'suspended' : 'active';
-  sqlite.prepare(`UPDATE users SET status = ?, updated_at = ? WHERE uid = ?`).run(status, nowIso(), uid);
+  if (!isValidResourceId(uid)) {
+    res.status(400).json({ error: 'Invalid user identifier.' });
+    return;
+  }
+  const status = req.body?.status;
+  if (status !== 'active' && status !== 'suspended') {
+    res.status(400).json({ error: 'Status must be active or suspended.' });
+    return;
+  }
+  const result = sqlite.prepare(`UPDATE users SET status = ?, updated_at = ? WHERE uid = ?`).run(status, nowIso(), uid);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
   recordAudit(req.authUser!.uid, req.authUser!.email, `admin.user_${status}`, 'user', uid);
   res.json({ ok: true, status });
 });
 
 app.patch('/api/admin/workspaces/:workspaceId', requireAuth, requirePlatformAdmin, (req: AuthenticatedRequest, res) => {
   const { workspaceId } = req.params;
-  const status = req.body?.status === 'suspended' ? 'suspended' : 'active';
-  sqlite.prepare(`UPDATE workspaces SET status = ?, updated_at = ? WHERE id = ?`).run(status, nowIso(), workspaceId);
+  if (!isValidResourceId(workspaceId)) {
+    res.status(400).json({ error: 'Invalid workspace identifier.' });
+    return;
+  }
+  const status = req.body?.status;
+  if (status !== 'active' && status !== 'suspended') {
+    res.status(400).json({ error: 'Status must be active or suspended.' });
+    return;
+  }
+  const result = sqlite.prepare(`UPDATE workspaces SET status = ?, updated_at = ? WHERE id = ?`).run(status, nowIso(), workspaceId);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'Workspace not found.' });
+    return;
+  }
   recordAudit(req.authUser!.uid, req.authUser!.email, `admin.workspace_${status}`, 'workspace', workspaceId, workspaceId);
   res.json({ ok: true, status });
 });
 
 app.patch('/api/admin/demo-requests/:requestId', requireAuth, requirePlatformAdmin, (req: AuthenticatedRequest, res) => {
   const { requestId } = req.params;
-  const status = ['new', 'reviewed', 'archived'].includes(req.body?.status) ? req.body.status : 'reviewed';
-  sqlite.prepare(`UPDATE demo_requests SET status = ? WHERE id = ?`).run(status, requestId);
+  if (!isValidResourceId(requestId)) {
+    res.status(400).json({ error: 'Invalid request identifier.' });
+    return;
+  }
+  const status = req.body?.status;
+  if (status !== 'new' && status !== 'reviewed' && status !== 'archived') {
+    res.status(400).json({ error: 'Status must be new, reviewed, or archived.' });
+    return;
+  }
+  const result = sqlite.prepare(`UPDATE demo_requests SET status = ? WHERE id = ?`).run(status, requestId);
+  if (result.changes === 0) {
+    res.status(404).json({ error: 'Demo request not found.' });
+    return;
+  }
   recordAudit(req.authUser!.uid, req.authUser!.email, `admin.demo_request_${status}`, 'demo_request', requestId);
   res.json({ ok: true, status });
 });

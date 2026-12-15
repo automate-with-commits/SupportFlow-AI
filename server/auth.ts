@@ -228,15 +228,23 @@ export function requirePlatformAdmin(
   next();
 }
 
-// Sliding-window in-memory rate limiter
-const rateBuckets = new Map<string, number[]>();
+// Sliding-window in-memory rate limiter with bounded cleanup
+const rateBuckets = new Map<string, { timestamps: number[]; expiresAt: number }>();
 
 export function rateLimit(keyPrefix: string, maxRequests: number, windowMs: number) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
     const key = `${keyPrefix}:${ip}`;
     const now = Date.now();
-    const history = (rateBuckets.get(key) || []).filter((ts) => now - ts < windowMs);
+    if (rateBuckets.size > 2000) {
+      for (const [k, entry] of rateBuckets.entries()) {
+        if (entry.expiresAt <= now) {
+          rateBuckets.delete(k);
+        }
+      }
+    }
+    const existing = rateBuckets.get(key);
+    const history = existing ? existing.timestamps.filter((ts) => now - ts < windowMs) : [];
     if (history.length >= maxRequests) {
       res.status(429).json({
         error: 'Rate limit exceeded. Please wait a moment and try again.',
@@ -244,7 +252,7 @@ export function rateLimit(keyPrefix: string, maxRequests: number, windowMs: numb
       return;
     }
     history.push(now);
-    rateBuckets.set(key, history);
+    rateBuckets.set(key, { timestamps: history, expiresAt: now + windowMs });
     next();
   };
 }

@@ -31,7 +31,7 @@ export function AnalyticsPage() {
       start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
     } else if (preset === 'custom') {
       if (customStart) start = new Date(`${customStart}T00:00:00`);
-      if (customEnd) end = new Date(`${customEnd}T23:59:59`);
+      if (customEnd) end = new Date(`${customEnd}T23:59:59.999`);
     }
     return { start, end };
   }, [preset, customStart, customEnd]);
@@ -73,10 +73,18 @@ export function AnalyticsPage() {
     const convertedLeads = leads.filter((l) => l.status === 'Converted').length;
     const leadConvRate = leads.length > 0 ? Math.round((convertedLeads / leads.length) * 100) : 0;
 
-    // Daily trend buckets (last 7 active days or empty)
+    // Daily trend buckets (last 10 active days in local time)
+    const toLocalDateKey = (date: Date) => {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
     const dayMap = new Map<string, number>();
     for (const c of convs) {
-      const key = c.createdAt.slice(0, 10);
+      const parsed = new Date(c.createdAt);
+      if (Number.isNaN(parsed.getTime())) continue;
+      const key = toLocalDateKey(parsed);
       dayMap.set(key, (dayMap.get(key) || 0) + 1);
     }
     const dailyTrend = Array.from(dayMap.entries())

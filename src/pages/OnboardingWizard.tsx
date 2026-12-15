@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, FileUp, Plus, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
@@ -68,9 +68,43 @@ export function OnboardingWizard({ onComplete }: OnboardingProps) {
   const [position, setPosition] = useState<'bottom-right' | 'bottom-left'>(bundle?.widget.position || 'bottom-right');
   const [showBranding, setShowBranding] = useState(bundle?.widget.showBranding !== false);
 
+  useEffect(() => {
+    if (!bundle) return;
+    setStep(bundle.workspace.onboardingStep || 1);
+    setBusinessName(bundle.business.businessName || bundle.workspace.name || '');
+    setBusinessType(bundle.business.businessType || '');
+    setWebsiteUrl(bundle.business.websiteUrl || '');
+    setDescription(bundle.business.description || '');
+    setIndustry(bundle.business.industry || '');
+    setBusinessEmail(bundle.business.businessEmail || user?.email || '');
+    setCountry(bundle.business.country || 'United States');
+    setSupportTopics(bundle.business.supportTopics || '');
+    setProductsServices(bundle.business.productsServices || '');
+    setPolicies(bundle.business.policies || '');
+    setWorkingHours(bundle.business.workingHours || 'Mon-Fri 9:00 AM - 6:00 PM');
+    setContactInfo(bundle.business.contactInfo || user?.email || '');
+    setAssistantName(bundle.ai.assistantName || 'Support Assistant');
+    setPersonality(bundle.ai.personality || 'Helpful, accurate, and clear specialist.');
+    setDefaultLanguage(bundle.ai.defaultLanguage || 'English');
+    setTone(bundle.ai.tone || 'professional');
+    setWelcomeMessage(bundle.ai.welcomeMessage || `Hello! Welcome to ${bundle.workspace.name}. How can I help you today?`);
+    setEscalationRules(bundle.ai.escalationRules || '');
+    setPrimaryColor(bundle.widget.primaryColor || '#0F172A');
+    setWidgetWelcome(bundle.widget.welcomeMessage || bundle.ai.welcomeMessage || '');
+    setWidgetAssistantName(bundle.widget.assistantName || bundle.ai.assistantName || '');
+    setPosition(bundle.widget.position || 'bottom-right');
+    setShowBranding(bundle.widget.showBranding !== false);
+    setError('');
+  }, [bundle?.workspace.id]);
+
   if (!bundle || !user) return null;
 
   const persistProgress = async (nextStep: number, completed: boolean) => {
+    const trimmedUrl = websiteUrl.trim();
+    if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
+      setError('Website URL must start with http:// or https://');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -325,11 +359,11 @@ export function OnboardingWizard({ onComplete }: OnboardingProps) {
               <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Step 2: Customer Support Information</h2>
               <label className="block space-y-1">
                 <span className="text-sm font-medium">Main Customer Support Topics</span>
-                <input value={supportTopics} onChange={(e) => setSupportTopics(e.target.value)} placeholder="Order status, billing, returns, product setup" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm" />
+                <input value={supportTopics} onChange={(e) => setSupportTopics(e.target.value)} placeholder="Order status, shipping, returns, product setup" className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm" />
               </label>
               <label className="block space-y-1">
                 <span className="text-sm font-medium">Products or Services</span>
-                <textarea rows={3} value={productsServices} onChange={(e) => setProductsServices(e.target.value)} placeholder="List core products, plans, or services with verified pricing." className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm" />
+                <textarea rows={3} value={productsServices} onChange={(e) => setProductsServices(e.target.value)} placeholder="List core products, service offerings, or catalog specifications." className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm" />
               </label>
               <label className="block space-y-1">
                 <span className="text-sm font-medium">Business Policies (Refunds, Shipping, SLAs)</span>

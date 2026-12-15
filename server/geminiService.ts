@@ -26,6 +26,8 @@ export function getGeminiModel(): string {
   return 'gemini-4-hydrogen';
 }
 
+let cachedGeminiClient: { apiKey: string; client: GoogleGenAI } | null = null;
+
 function getGeminiClient(): GoogleGenAI {
   const apiKey = (process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) {
@@ -35,7 +37,10 @@ function getGeminiClient(): GoogleGenAI {
       'MISSING_API_KEY',
     );
   }
-  return new GoogleGenAI({
+  if (cachedGeminiClient && cachedGeminiClient.apiKey === apiKey) {
+    return cachedGeminiClient.client;
+  }
+  const client = new GoogleGenAI({
     apiKey,
     httpOptions: {
       headers: {
@@ -43,6 +48,8 @@ function getGeminiClient(): GoogleGenAI {
       },
     },
   });
+  cachedGeminiClient = { apiKey, client };
+  return client;
 }
 
 export class GeminiServiceError extends Error {
@@ -55,9 +62,13 @@ export class GeminiServiceError extends Error {
   }
 }
 
+function redactKeyPatterns(text: string): string {
+  return text.replace(/AIza[^\s"'`]+|AQ\.[^\s"'`]+|__AIST[^\s"'`]+/g, '[REDACTED]');
+}
+
 function normalizeGeminiError(err: unknown): GeminiServiceError {
   if (err instanceof GeminiServiceError) return err;
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = redactKeyPatterns(err instanceof Error ? err.message : String(err));
   if (msg.includes('API_KEY_INVALID') || msg.includes('400')) {
     return new GeminiServiceError(
       'The configured Gemini API key appears invalid. Please verify GEMINI_API_KEY in Settings > Secrets.',

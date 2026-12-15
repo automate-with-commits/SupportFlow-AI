@@ -2,6 +2,10 @@ import React, { useState } from 'react';
 import { Play, Plus, Trash2, Workflow, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
+import {
+  deleteFirestoreAutomationRule,
+  saveFirestoreAutomationRule,
+} from '../../lib/firestoreWorkspace';
 import type {
   AutomationAction,
   AutomationConditionOperator,
@@ -32,7 +36,7 @@ const ACTIONS: { value: AutomationAction; label: string }[] = [
 ];
 
 export function AutomationsPage() {
-  const { bundle, refreshActiveWorkspace } = useAuth();
+  const { user, bundle, refreshActiveWorkspace } = useAuth();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<AutomationRule | null>(null);
 
@@ -92,15 +96,28 @@ export function AutomationsPage() {
         enabled: editingRule ? editingRule.enabled : true,
       };
       if (editingRule) {
-        await apiFetch(`/api/workspaces/${bundle.workspace.id}/automations/${editingRule.id}`, {
-          method: 'PATCH',
-          body: JSON.stringify(payload),
-        });
+        const res = await apiFetch<{ updatedAt: string }>(
+          `/api/workspaces/${bundle.workspace.id}/automations/${editingRule.id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify(payload),
+          },
+        );
+        if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+          await saveFirestoreAutomationRule({
+            ...editingRule,
+            ...payload,
+            updatedAt: res.updatedAt || new Date().toISOString(),
+          });
+        }
       } else {
-        await apiFetch(`/api/workspaces/${bundle.workspace.id}/automations`, {
+        const created = await apiFetch<AutomationRule>(`/api/workspaces/${bundle.workspace.id}/automations`, {
           method: 'POST',
           body: JSON.stringify(payload),
         });
+        if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+          await saveFirestoreAutomationRule(created);
+        }
       }
       setModalOpen(false);
       await refreshActiveWorkspace();
@@ -115,10 +132,20 @@ export function AutomationsPage() {
     setBusy(true);
     setError('');
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/automations/${rule.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ enabled: !rule.enabled }),
-      });
+      const res = await apiFetch<{ updatedAt: string }>(
+        `/api/workspaces/${bundle.workspace.id}/automations/${rule.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ enabled: !rule.enabled }),
+        },
+      );
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreAutomationRule({
+          ...rule,
+          enabled: !rule.enabled,
+          updatedAt: res.updatedAt || new Date().toISOString(),
+        });
+      }
       await refreshActiveWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update rule.');
@@ -134,6 +161,9 @@ export function AutomationsPage() {
       await apiFetch(`/api/workspaces/${bundle.workspace.id}/automations/${ruleId}`, {
         method: 'DELETE',
       });
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await deleteFirestoreAutomationRule(bundle.workspace.id, ruleId);
+      }
       await refreshActiveWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete rule.');
@@ -361,7 +391,7 @@ export function AutomationsPage() {
                   required
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Notify owner on enterprise pricing leads"
+                  placeholder="Notify owner on fleet or bulk quote leads"
                   className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
                 />
               </div>
@@ -412,7 +442,7 @@ export function AutomationsPage() {
                       <input
                         value={conditionValue}
                         onChange={(e) => setConditionValue(e.target.value)}
-                        placeholder="pricing / Urgent"
+                        placeholder="fleet / Urgent"
                         className="w-full px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
                       />
                     </div>

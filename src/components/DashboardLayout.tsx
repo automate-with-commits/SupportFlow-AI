@@ -73,6 +73,7 @@ export function DashboardLayout({
     workspaces,
     activeWorkspaceId,
     bundle,
+    error: authError,
     selectWorkspace,
     createWorkspace,
     launchDemoWorkspace,
@@ -85,6 +86,7 @@ export function DashboardLayout({
   const [newWsOpen, setNewWsOpen] = useState(false);
   const [newWsName, setNewWsName] = useState('');
   const [busyDemo, setBusyDemo] = useState(false);
+  const [actionError, setActionError] = useState('');
 
   const notifications = bundle?.notifications || [];
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -100,16 +102,24 @@ export function DashboardLayout({
   const handleCreateWs = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newWsName.trim()) return;
-    await createWorkspace(newWsName.trim());
-    setNewWsName('');
-    setNewWsOpen(false);
+    setActionError('');
+    try {
+      await createWorkspace(newWsName.trim());
+      setNewWsName('');
+      setNewWsOpen(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to create workspace.');
+    }
   };
 
   const handleDemo = async () => {
+    setActionError('');
     setBusyDemo(true);
     try {
       await launchDemoWorkspace();
       onSelectTab('overview');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to open demo workspace.');
     } finally {
       setBusyDemo(false);
     }
@@ -368,7 +378,7 @@ export function DashboardLayout({
         {bundle?.workspace.isDemo && (
           <div className="bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-900 dark:text-amber-200">
             <span>
-              DEMO DATA ENVIRONMENT: All sample conversations, leads, and tickets in this workspace are clearly labeled demo records isolated from production workspaces.
+              PORTFOLIO DEMO WORKSPACE: Veloce Commerce uses sample customers, conversations, leads, and tickets for demonstration purposes only — these records do not represent real customers.
             </span>
             <button
               type="button"
@@ -380,7 +390,23 @@ export function DashboardLayout({
           </div>
         )}
 
-        <main className="flex-1 p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-4">
+          {(actionError || (bundle && authError)) && (
+            <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 flex items-center justify-between gap-2">
+              <span>{actionError || authError}</span>
+              {actionError && (
+                <button
+                  type="button"
+                  onClick={() => setActionError('')}
+                  className="font-semibold underline cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

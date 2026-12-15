@@ -1,11 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Download, MessageSquare, Plus, Search, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
+import { saveFirestoreCustomer, saveFirestoreLead } from '../../lib/firestoreWorkspace';
 import type { Customer, Lead, LeadStatus } from '../../types/domain';
 
 function downloadCsv(filename: string, headers: string[], rows: string[][]) {
-  const escape = (v: string) => `"${(v || '').replace(/"/g, '""')}"`;
+  const escape = (v: string) => {
+    const raw = String(v || '');
+    const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return `"${neutralized.replace(/"/g, '""')}"`;
+  };
   const csv = [headers.map(escape).join(','), ...rows.map((r) => r.map(escape).join(','))].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
@@ -19,11 +24,17 @@ function downloadCsv(filename: string, headers: string[], rows: string[][]) {
 }
 
 export function CustomersPage() {
-  const { bundle, refreshActiveWorkspace } = useAuth();
+  const { user, bundle, refreshActiveWorkspace } = useAuth();
   const [search, setSearch] = useState('');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+
+  useEffect(() => {
+    setSelectedId(null);
+    setError('');
+    setNotice('');
+  }, [bundle?.workspace.id]);
 
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
@@ -105,7 +116,7 @@ export function CustomersPage() {
     setBusy(true);
     setError('');
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/customers`, {
+      const created = await apiFetch<Customer>(`/api/workspaces/${bundle.workspace.id}/customers`, {
         method: 'POST',
         body: JSON.stringify({
           name: formName.trim(),
@@ -116,6 +127,9 @@ export function CustomersPage() {
           notes: formNotes.trim() || undefined,
         }),
       });
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreCustomer(created);
+      }
       setFormName('');
       setFormEmail('');
       setFormPhone('');
@@ -137,16 +151,28 @@ export function CustomersPage() {
     setError('');
     setNotice('');
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/customers/${selectedCustomer.id}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          name: selectedCustomer.name,
-          email: selectedCustomer.email,
+      const res = await apiFetch<{ updatedAt: string }>(
+        `/api/workspaces/${bundle.workspace.id}/customers/${selectedCustomer.id}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            name: selectedCustomer.name,
+            email: selectedCustomer.email,
+            phone: editPhone.trim() || undefined,
+            company: editCompany.trim() || undefined,
+            notes: editNotes,
+          }),
+        },
+      );
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreCustomer({
+          ...selectedCustomer,
           phone: editPhone.trim() || undefined,
           company: editCompany.trim() || undefined,
           notes: editNotes,
-        }),
-      });
+          updatedAt: res.updatedAt || new Date().toISOString(),
+        });
+      }
       await refreshActiveWorkspace();
       setNotice('Customer record updated.');
     } catch (err) {
@@ -348,7 +374,7 @@ export function CustomersPage() {
                     value={editNotes}
                     onChange={(e) => setEditNotes(e.target.value)}
                     disabled={!canEdit}
-                    placeholder="Account context, plan interest, or follow-up notes"
+                    placeholder="Account context, product interest, or follow-up notes"
                     className="w-full px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
                   />
                 </div>
@@ -481,11 +507,16 @@ export function CustomersPage() {
 const LEAD_STATUSES: LeadStatus[] = ['New', 'Contacted', 'Qualified', 'Converted', 'Lost'];
 
 export function LeadsPage() {
-  const { bundle, refreshActiveWorkspace } = useAuth();
+  const { user, bundle, refreshActiveWorkspace } = useAuth();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | LeadStatus>('ALL');
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+
+  useEffect(() => {
+    setSelectedLeadId(null);
+    setError('');
+  }, [bundle?.workspace.id]);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -529,10 +560,21 @@ export function LeadsPage() {
     setBusy(true);
     setError('');
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/leads/${leadId}`, {
+      const res = await apiFetch<{ updatedAt: string }>(`/api/workspaces/${bundle.workspace.id}/leads/${leadId}`, {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        const existingLead = bundle.leads.find((l) => l.id === leadId);
+        if (existingLead) {
+          await saveFirestoreLead({
+            ...existingLead,
+            status: patch.status ?? existingLead.status,
+            notes: patch.notes ?? existingLead.notes,
+            updatedAt: res.updatedAt || new Date().toISOString(),
+          });
+        }
+      }
       await refreshActiveWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update lead.');
@@ -547,7 +589,7 @@ export function LeadsPage() {
     setBusy(true);
     setError('');
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/leads`, {
+      const created = await apiFetch<Lead>(`/api/workspaces/${bundle.workspace.id}/leads`, {
         method: 'POST',
         body: JSON.stringify({
           name: name.trim(),
@@ -559,6 +601,9 @@ export function LeadsPage() {
           source: 'Manual Lead',
         }),
       });
+      if (user?.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreLead(created);
+      }
       setName('');
       setEmail('');
       setPhone('');
@@ -824,7 +869,7 @@ export function LeadsPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium mb-1">Product / Plan Interest</label>
+                  <label className="block text-xs font-medium mb-1">Product Interest</label>
                   <input
                     value={productInterest}
                     onChange={(e) => setProductInterest(e.target.value)}

@@ -131,6 +131,7 @@ export function WidgetPage() {
   const triggerPreviewHandoff = async () => {
     if (previewBusy) return;
     setPreviewBusy(true);
+    setError('');
     try {
       const res = await fetch('/api/widget/handoff', {
         method: 'POST',
@@ -142,15 +143,24 @@ export function WidgetPage() {
         }),
       });
       const data = await res.json();
-      if (res.ok) {
-        setPreviewConvId(data.conversationId);
-        setPreviewMode('HUMAN');
-        setPreviewMessages((prev) => [
-          ...prev,
-          { sender: 'System', text: 'Human agent requested. AI responses paused and inbox notified.', type: 'sys' },
-        ]);
-        await refreshActiveWorkspace();
+      if (!res.ok) {
+        const msg = data?.error || 'Unable to request human handoff.';
+        setError(msg);
+        setPreviewMessages((prev) => [...prev, { sender: 'System', text: msg, type: 'sys' }]);
+        return;
       }
+      setPreviewConvId(data.conversationId);
+      setPreviewMode('HUMAN');
+      setPreviewMessages((prev) => [
+        ...prev,
+        { sender: 'System', text: 'Human agent requested. AI responses paused and inbox notified.', type: 'sys' },
+      ]);
+      await refreshActiveWorkspace();
+    } catch {
+      setPreviewMessages((prev) => [
+        ...prev,
+        { sender: 'System', text: 'Network error requesting human handoff.', type: 'sys' },
+      ]);
     } finally {
       setPreviewBusy(false);
     }

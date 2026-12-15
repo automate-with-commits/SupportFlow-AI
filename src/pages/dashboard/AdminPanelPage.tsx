@@ -27,10 +27,7 @@ interface AdminOverview {
     widgetId: string;
     isDemo: boolean;
     status: 'active' | 'suspended';
-    plan: string;
-    subscriptionStatus: string;
-    conversationsUsed: number;
-    monthlyConversationLimit: number;
+    conversationsCount: number;
     createdAt: string;
   }>;
   demoRequests: Array<{
@@ -59,6 +56,7 @@ export function AdminPanelPage() {
   const [data, setData] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -78,27 +76,42 @@ export function AdminPanelPage() {
   }, [load]);
 
   const toggleUserStatus = async (uid: string, nextStatus: 'active' | 'suspended') => {
-    await apiFetch(`/api/admin/users/${uid}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: nextStatus }),
-    });
-    await load();
+    setActionError('');
+    try {
+      await apiFetch(`/api/admin/users/${uid}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await load();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update user status.');
+    }
   };
 
   const toggleWorkspaceStatus = async (wsId: string, nextStatus: 'active' | 'suspended') => {
-    await apiFetch(`/api/admin/workspaces/${wsId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status: nextStatus }),
-    });
-    await load();
+    setActionError('');
+    try {
+      await apiFetch(`/api/admin/workspaces/${wsId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      await load();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update workspace status.');
+    }
   };
 
   const updateDemoRequestStatus = async (reqId: string, status: 'new' | 'reviewed' | 'archived') => {
-    await apiFetch(`/api/admin/demo-requests/${reqId}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ status }),
-    });
-    await load();
+    setActionError('');
+    try {
+      await apiFetch(`/api/admin/demo-requests/${reqId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      await load();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to update demo request status.');
+    }
   };
 
   if (loading) {
@@ -133,6 +146,12 @@ export function AdminPanelPage() {
           Refresh
         </button>
       </div>
+
+      {actionError && (
+        <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300">
+          {actionError}
+        </div>
+      )}
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         {[
@@ -204,8 +223,8 @@ export function AdminPanelPage() {
             <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500 bg-slate-50/60 dark:bg-slate-950/40">
               <tr>
                 <th className="py-2.5 px-4 font-semibold">Workspace</th>
-                <th className="py-2.5 px-4 font-semibold">Plan</th>
-                <th className="py-2.5 px-4 font-semibold">Usage</th>
+                <th className="py-2.5 px-4 font-semibold">Type</th>
+                <th className="py-2.5 px-4 font-semibold">Conversations</th>
                 <th className="py-2.5 px-4 font-semibold">Status</th>
                 <th className="py-2.5 px-4 font-semibold text-right">Action</th>
               </tr>
@@ -218,10 +237,10 @@ export function AdminPanelPage() {
                     <div className="font-mono text-slate-400">{w.id}</div>
                   </td>
                   <td className="py-2.5 px-4">
-                    {w.plan} · {w.subscriptionStatus}
+                    {w.isDemo ? 'Demo Workspace' : 'Standard'}
                   </td>
                   <td className="py-2.5 px-4 font-mono tabular-nums">
-                    {w.conversationsUsed} / {w.monthlyConversationLimit}
+                    {w.conversationsCount}
                   </td>
                   <td className="py-2.5 px-4">
                     <span className={w.status === 'active' ? 'text-emerald-600 font-semibold' : 'text-red-600 font-semibold'}>

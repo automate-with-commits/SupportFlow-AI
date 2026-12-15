@@ -42,11 +42,18 @@ export function OverviewPage({ onSelectTab, onOpenOnboarding }: OverviewProps) {
       ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length)
       : null;
 
-    // Last 7 days activity computed from actual conversation timestamps
+    const toLocalDateKey = (date: Date) => {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    };
+
+    // Last 7 days activity computed from actual conversation timestamps in local time
     const days: { key: string; label: string; count: number }[] = [];
     for (let i = 6; i >= 0; i--) {
       const d = new Date(Date.now() - i * 86400_000);
-      const key = d.toISOString().slice(0, 10);
+      const key = toLocalDateKey(d);
       days.push({
         key,
         label: d.toLocaleDateString(undefined, { weekday: 'short' }),
@@ -54,7 +61,9 @@ export function OverviewPage({ onSelectTab, onOpenOnboarding }: OverviewProps) {
       });
     }
     for (const c of realConvs) {
-      const dayKey = c.createdAt.slice(0, 10);
+      const parsed = new Date(c.createdAt);
+      if (Number.isNaN(parsed.getTime())) continue;
+      const dayKey = toLocalDateKey(parsed);
       const slot = days.find((d) => d.key === dayKey);
       if (slot) slot.count += 1;
     }

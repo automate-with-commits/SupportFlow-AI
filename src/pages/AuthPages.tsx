@@ -8,7 +8,13 @@ interface AuthPageProps {
 }
 
 export function AuthPages({ mode, onNavigate }: AuthPageProps) {
-  const { loginWithGoogle, loginWithPassword, registerWithPassword } = useAuth();
+  const {
+    loginWithGoogle,
+    loginWithPassword,
+    registerWithPassword,
+    startPublicDemoSession,
+    error: authError,
+  } = useAuth();
   const [fullName, setFullName] = useState('');
   const [businessName, setBusinessName] = useState('');
   const [email, setEmail] = useState('');
@@ -17,6 +23,19 @@ export function AuthPages({ mode, onNavigate }: AuthPageProps) {
   const [resetMsg, setResetMsg] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  const handleInstantDemo = async () => {
+    setError('');
+    setLoading(true);
+    try {
+      await startPublicDemoSession();
+      onNavigate('/dashboard');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to launch demo workspace.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleGoogle = async () => {
     setError('');
@@ -88,9 +107,9 @@ export function AuthPages({ mode, onNavigate }: AuthPageProps) {
           </p>
         </div>
 
-        {error && (
+        {(error || authError) && (
           <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-700 dark:text-red-300">
-            {error}
+            {error || authError}
           </div>
         )}
 
@@ -114,7 +133,7 @@ export function AuthPages({ mode, onNavigate }: AuthPageProps) {
                 <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
                 <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
               </svg>
-              Continue with Google (Firebase Auth)
+              Continue with Google
             </button>
 
             <div className="relative flex items-center py-1">
@@ -230,30 +249,42 @@ export function AuthPages({ mode, onNavigate }: AuthPageProps) {
           </form>
         )}
 
-        <div className="text-center text-sm text-slate-600 dark:text-slate-400 pt-2 border-t border-slate-200 dark:border-slate-800">
-          {mode === 'register' ? (
-            <>
-              Already have a workspace?{' '}
-              <button
-                type="button"
-                onClick={() => onNavigate('/login')}
-                className="font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-              >
-                Log In
-              </button>
-            </>
-          ) : (
-            <>
-              New to SupportFlow AI?{' '}
-              <button
-                type="button"
-                onClick={() => onNavigate('/register')}
-                className="font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-              >
-                Start Free Trial
-              </button>
-            </>
-          )}
+        <div className="text-center text-sm text-slate-600 dark:text-slate-400 pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+          <div>
+            {mode === 'register' ? (
+              <>
+                Already have a workspace?{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/login')}
+                  className="font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  Log In
+                </button>
+              </>
+            ) : (
+              <>
+                New to SupportFlow AI?{' '}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/register')}
+                  className="font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                >
+                  Create Workspace
+                </button>
+              </>
+            )}
+          </div>
+          <div>
+            <button
+              type="button"
+              onClick={handleInstantDemo}
+              disabled={loading}
+              className="text-xs font-semibold text-slate-700 dark:text-slate-300 hover:underline cursor-pointer"
+            >
+              Explore Live Demo Workspace without signing up →
+            </button>
+          </div>
         </div>
       </div>
     </div>

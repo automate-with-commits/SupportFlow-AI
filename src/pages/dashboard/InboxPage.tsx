@@ -2,6 +2,12 @@ import React, { useMemo, useState } from 'react';
 import { Bot, CheckCircle2, Lock, Plus, RotateCcw, Search, Send, UserCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, streamAiResponse } from '../../lib/api';
+import {
+  saveFirestoreChatMessage,
+  saveFirestoreConversation,
+  saveFirestoreTicket,
+} from '../../lib/firestoreWorkspace';
+import type { ChatMessage, Conversation, SupportTicket } from '../../types/domain';
 
 export function InboxPage() {
   const { user, bundle, refreshActiveWorkspace } = useAuth();
@@ -83,10 +89,36 @@ export function InboxPage() {
     if (!activeConv) return;
     setError('');
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/conversations/${activeConv.id}`, {
+      const res = await apiFetch<{
+        mode?: Conversation['mode'];
+        status?: Conversation['status'];
+        resolvedAt?: string;
+        updatedAt?: string;
+      }>(`/api/workspaces/${bundle.workspace.id}/conversations/${activeConv.id}`, {
         method: 'PATCH',
         body: JSON.stringify(patch),
       });
+      if (user.authProvider === 'google' && !bundle.workspace.isDemo) {
+        const assignedMember =
+          typeof patch.assignedAgentId === 'string' && patch.assignedAgentId
+            ? bundle.members.find((m) => m.uid === patch.assignedAgentId)
+            : undefined;
+        await saveFirestoreConversation({
+          ...activeConv,
+          mode: res.mode ?? activeConv.mode,
+          status: res.status ?? activeConv.status,
+          assignedAgentId:
+            patch.assignedAgentId !== undefined
+              ? String(patch.assignedAgentId || '') || undefined
+              : activeConv.assignedAgentId,
+          assignedAgentName:
+            patch.assignedAgentId !== undefined
+              ? assignedMember?.fullName
+              : activeConv.assignedAgentName,
+          resolvedAt: res.resolvedAt ?? activeConv.resolvedAt,
+          updatedAt: res.updatedAt || new Date().toISOString(),
+        });
+      }
       await refreshActiveWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update conversation.');
@@ -99,7 +131,7 @@ export function InboxPage() {
     setSending(true);
     setError('');
     try {
-      await apiFetch(
+      const createdMsg = await apiFetch<ChatMessage>(
         `/api/workspaces/${bundle.workspace.id}/conversations/${activeConv.id}/messages`,
         {
           method: 'POST',
@@ -110,6 +142,16 @@ export function InboxPage() {
           }),
         },
       );
+      if (user.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreChatMessage(createdMsg);
+        if (composerMode !== 'internal_note') {
+          await saveFirestoreConversation({
+            ...activeConv,
+            lastMessage: createdMsg.content.slice(0, 1000),
+            updatedAt: createdMsg.createdAt,
+          });
+        }
+      }
       setDraftText('');
       await refreshActiveWorkspace();
     } catch (err) {
@@ -125,11 +167,12 @@ export function InboxPage() {
       setError('Conversation is in HUMAN mode. Restore AI mode before generating an AI reply.');
       return;
     }
-    const lastCustMsg = [...threadMessages].reverse().find((m) => m.senderType === 'customer');
-    if (!lastCustMsg) {
+    const lastCustIdx = threadMessages.map((m) => m.senderType).lastIndexOf('customer');
+    if (lastCustIdx === -1) {
       setError('No customer message found to reply to.');
       return;
     }
+    const lastCustMsg = threadMessages[lastCustIdx];
     setSending(true);
     setError('');
     try {
@@ -137,11 +180,11 @@ export function InboxPage() {
         workspaceId: bundle.workspace.id,
         conversationId: activeConv.id,
         message: lastCustMsg.content,
-        history: threadMessages.slice(0, -1),
+        history: threadMessages.slice(0, lastCustIdx),
         language: activeConv.language,
         onChunk: () => {},
       });
-      await apiFetch(
+      const createdAiMsg = await apiFetch<ChatMessage>(
         `/api/workspaces/${bundle.workspace.id}/conversations/${activeConv.id}/messages`,
         {
           method: 'POST',
@@ -152,6 +195,14 @@ export function InboxPage() {
           }),
         },
       );
+      if (user.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreChatMessage(createdAiMsg);
+        await saveFirestoreConversation({
+          ...activeConv,
+          lastMessage: createdAiMsg.content.slice(0, 1000),
+          updatedAt: createdAiMsg.createdAt,
+        });
+      }
       await refreshActiveWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'AI reply failed.');
@@ -163,7 +214,7 @@ export function InboxPage() {
   const handleCreateTicketFromConv = async () => {
     if (!activeConv) return;
     try {
-      await apiFetch(`/api/workspaces/${bundle.workspace.id}/tickets`, {
+      const createdTicket = await apiFetch<SupportTicket>(`/api/workspaces/${bundle.workspace.id}/tickets`, {
         method: 'POST',
         body: JSON.stringify({
           customerName: activeConv.customerName,
@@ -174,6 +225,9 @@ export function InboxPage() {
           priority: 'Normal',
         }),
       });
+      if (user.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreTicket(createdTicket);
+      }
       await refreshActiveWorkspace();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create ticket.');
@@ -184,7 +238,7 @@ export function InboxPage() {
     e.preventDefault();
     if (!newCustName.trim()) return;
     try {
-      const created = await apiFetch<{ id: string }>(
+      const created = await apiFetch<Conversation & { initialMessageRecord?: ChatMessage }>(
         `/api/workspaces/${bundle.workspace.id}/conversations`,
         {
           method: 'POST',
@@ -196,6 +250,12 @@ export function InboxPage() {
           }),
         },
       );
+      if (user.authProvider === 'google' && !bundle.workspace.isDemo) {
+        await saveFirestoreConversation(created);
+        if (created.initialMessageRecord) {
+          await saveFirestoreChatMessage(created.initialMessageRecord);
+        }
+      }
       setNewConvOpen(false);
       setNewCustName('');
       setNewCustEmail('');

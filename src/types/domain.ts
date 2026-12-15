@@ -11,7 +11,7 @@ export type KnowledgeCategory =
   | 'Business Information'
   | 'Products'
   | 'Services'
-  | 'Pricing'
+  | 'Catalog & Quotes'
   | 'Refund Policies'
   | 'Shipping Policies'
   | 'Terms and Conditions'
@@ -49,8 +49,6 @@ export type NotificationType =
   | 'team_invitation'
   | 'automation_failure';
 
-export type PlanTier = 'starter' | 'professional' | 'business';
-
 export const SUPPORTED_LANGUAGES: SupportedLanguage[] = ['English', 'Spanish', 'French', 'German'];
 
 export const KNOWLEDGE_CATEGORIES: KnowledgeCategory[] = [
@@ -58,7 +56,7 @@ export const KNOWLEDGE_CATEGORIES: KnowledgeCategory[] = [
   'Business Information',
   'Products',
   'Services',
-  'Pricing',
+  'Catalog & Quotes',
   'Refund Policies',
   'Shipping Policies',
   'Terms and Conditions',
@@ -163,16 +161,6 @@ export interface WidgetConfig {
   showBranding?: boolean;
   logoUrl?: string;
   isEnabled: boolean;
-  updatedAt: string;
-}
-
-export interface SubscriptionRecord {
-  workspaceId: string;
-  plan: PlanTier;
-  status: 'trialing' | 'active' | 'unconfigured';
-  trialEndsAt?: string;
-  monthlyConversationLimit: number;
-  conversationsUsed: number;
   updatedAt: string;
 }
 
@@ -350,60 +338,3 @@ export interface DemoRequest {
   createdAt: string;
 }
 
-export const PLAN_CATALOG: Record<
-  PlanTier,
-  {
-    name: string;
-    priceMonthly: number;
-    audience: string;
-    monthlyConversationLimit: number;
-    maxTeamMembers: number;
-    features: string[];
-  }
-> = {
-  starter: {
-    name: 'Starter',
-    priceMonthly: 19,
-    audience: 'For early-stage businesses',
-    monthlyConversationLimit: 500,
-    maxTeamMembers: 1,
-    features: [
-      'One workspace',
-      'One AI assistant',
-      'Basic knowledge base',
-      'Up to 500 conversations/month',
-      'Basic lead capture',
-      'Website chat widget',
-    ],
-  },
-  professional: {
-    name: 'Professional',
-    priceMonthly: 49,
-    audience: 'For growing support teams',
-    monthlyConversationLimit: 2500,
-    maxTeamMembers: 5,
-    features: [
-      'One workspace',
-      'Advanced AI assistant & streaming',
-      'Up to 2,500 conversations/month',
-      'Full Customer CRM',
-      'Support ticket system',
-      'Rule-based automation engine',
-      'Performance analytics',
-    ],
-  },
-  business: {
-    name: 'Business',
-    priceMonthly: 99,
-    audience: 'For scaling operations',
-    monthlyConversationLimit: 10000,
-    maxTeamMembers: 25,
-    features: [
-      'Up to 10,000 conversations/month',
-      'Up to 25 team members with RBAC',
-      'Advanced analytics & CSV exports',
-      'Multi-rule automation workflows',
-      'Priority support handling',
-    ],
-  },
-};

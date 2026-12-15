@@ -1,19 +1,20 @@
 # SupportFlow AI
 
-SupportFlow AI is a multi-tenant, text-based **AI Customer Support & Business Automation SaaS** platform built with React, TypeScript, Tailwind CSS, Express, SQLite (`node:sqlite`), Firebase Authentication & Firestore, and the Google `@google/genai` SDK.
+SupportFlow AI is a multi-tenant **AI Customer Support & Workflow Automation Portfolio Demonstration** built with React, TypeScript, Tailwind CSS, Express, SQLite (`node:sqlite`), Firebase Authentication & Firestore, and the Google `@google/genai` SDK.
 
 ---
 
 ## Core Capabilities
 
-- **Public SaaS Marketing Website**: Home, Features, Solutions, How It Works, Pricing, Contact / Demo Request (with server validation and anti-spam protections), Login, and Registration.
+- **Public Portfolio Website**: Home, Features, Solutions, How It Works, Live Demo (`/demo`), Contact / Custom Solution Request (with server validation and anti-spam protections), Login, and Registration.
+- **Frictionless Demo Experience**: One-click `POST /api/auth/demo-session` spins up an isolated `Veloce Commerce [DEMO DATA]` workspace with clearly labeled sample customers, tickets, leads, and conversations without signup or subscription gates.
 - **Dual Authentication & Multi-Tenant Workspaces**:
   - Google Sign-In via Firebase Authentication with Cloud Firestore persistence.
   - Business Email & Password authentication backed by `scrypt` password hashing and HMAC Bearer session tokens.
   - Role-Based Access Control (`OWNER`, `ADMIN`, `AGENT`) enforced server-side and in Firestore security rules.
 - **5-Step Guided Onboarding Wizard**: Business profile, support offerings, knowledge base setup, AI personality configuration, and launch (resumable anytime).
 - **12 Dashboard Operations Modules**:
-  - **Overview**: KPI metrics, trial/usage indicator, onboarding banner, and recent activity feed.
+  - **Overview**: KPI metrics, onboarding banner, and recent activity feed.
   - **Inbox**: 3-panel customer conversation inbox with AI Mode / Human Takeover, agent assignment, and private internal notes.
   - **Customers (CRM)**: Workspace-isolated customer directory deduplicated by email, linked history, CRM notes, and CSV export.
   - **Leads**: Automatic AI lead capture from chat turns, status pipeline (`New` → `Converted`), linked conversation indicator, and CSV export.
@@ -24,9 +25,8 @@ SupportFlow AI is a multi-tenant, text-based **AI Customer Support & Business Au
   - **Website Widget**: Brand customization, copyable `<script src=".../widget.js" data-widget-id="...">` embed snippet, `/widget-test.html` simulator, and live preview.
   - **Analytics**: Date-filtered KPIs (AI vs. human split, handoff rate, resolution rate, response latency) and SVG charts.
   - **Team**: OWNER-only invitations, role assignments, and member removal.
-  - **Settings & Billing**: Business profile updates, password change, integration status, and subscription usage.
+  - **Settings**: Business profile updates, password change, and external integration status.
 - **Platform Admin Console**: Server-enforced admin panel for inspecting totals, suspending/activating users or workspaces, managing demo requests, and reviewing audit logs.
-- **Clearly Labeled Demo Workspace**: One-click resettable `Veloce Commerce [DEMO DATA]` workspace isolated from production data.
 
 ---
 
@@ -41,7 +41,6 @@ Configure these environment variables (see `.env.example`):
 | `APP_URL` | Yes (in prod) | Public origin URL used in generated embed widget scripts. |
 | `SESSION_SECRET` | Optional (Recommended in prod) | Secret for signing HMAC Bearer session tokens for Email/Password accounts. |
 | `EMAIL_PROVIDER_API_KEY` | Optional | Enables transactional password reset & team invitation emails (reports unconfigured when unset). |
-| `STRIPE_SECRET_KEY` | Optional | Enables live Stripe billing upgrades (billing changes report unconfigured when unset). |
 | `PORT` | Optional | HTTP port for Express + Vite server (defaults to `3000`). |
 
 ---

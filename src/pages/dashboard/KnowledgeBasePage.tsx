@@ -213,7 +213,7 @@ export function KnowledgeBasePage() {
           <div className="p-10 text-center space-y-2">
             <div className="text-sm font-semibold text-slate-900 dark:text-white">No knowledge entries found</div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Add FAQs, product specifications, pricing, or refund policies so your AI assistant can answer accurately.
+              Add FAQs, product specifications, catalog guides, or refund policies so your AI assistant can answer accurately.
             </p>
           </div>
         ) : (

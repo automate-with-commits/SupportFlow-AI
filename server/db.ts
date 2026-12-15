@@ -16,8 +16,6 @@ import type {
   KnowledgeDocument,
   KnowledgeEntry,
   Lead,
-  PlanTier,
-  SubscriptionRecord,
   SupportTicket,
   TicketMessage,
   UserProfile,
@@ -26,7 +24,6 @@ import type {
   Workspace,
   WorkspaceMember,
 } from '../src/types/domain.ts';
-import { PLAN_CATALOG } from '../src/types/domain.ts';
 
 const dataDir = path.resolve(process.cwd(), '.data');
 if (!fs.existsSync(dataDir)) {
@@ -34,9 +31,8 @@ if (!fs.existsSync(dataDir)) {
 }
 
 const dbPath = path.join(dataDir, 'supportflow.db');
-export const sqlite = new DatabaseSync(dbPath);
 
-sqlite.exec(`
+const SCHEMA_SQL = `
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
 
@@ -136,6 +132,7 @@ sqlite.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_customers_ws ON customers(workspace_id);
   CREATE INDEX IF NOT EXISTS idx_customers_ws_email ON customers(workspace_id, email);
+  CREATE INDEX IF NOT EXISTS idx_customers_ws_updated ON customers(workspace_id, updated_at DESC);
 
   CREATE TABLE IF NOT EXISTS conversations (
     id TEXT PRIMARY KEY,
@@ -157,6 +154,7 @@ sqlite.exec(`
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_conv_ws ON conversations(workspace_id);
+  CREATE INDEX IF NOT EXISTS idx_conv_ws_updated ON conversations(workspace_id, updated_at DESC);
 
   CREATE TABLE IF NOT EXISTS messages (
     id TEXT PRIMARY KEY,
@@ -168,6 +166,7 @@ sqlite.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conversation_id);
+  CREATE INDEX IF NOT EXISTS idx_msg_ws_conv_created ON messages(workspace_id, conversation_id, created_at ASC);
 
   CREATE TABLE IF NOT EXISTS leads (
     id TEXT PRIMARY KEY,
@@ -187,6 +186,7 @@ sqlite.exec(`
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_leads_ws ON leads(workspace_id);
+  CREATE INDEX IF NOT EXISTS idx_leads_ws_created ON leads(workspace_id, created_at DESC);
 
   CREATE TABLE IF NOT EXISTS support_tickets (
     id TEXT PRIMARY KEY,
@@ -206,6 +206,7 @@ sqlite.exec(`
     updated_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_tickets_ws ON support_tickets(workspace_id);
+  CREATE INDEX IF NOT EXISTS idx_tickets_ws_updated ON support_tickets(workspace_id, updated_at DESC);
 
   CREATE TABLE IF NOT EXISTS ticket_messages (
     id TEXT PRIMARY KEY,
@@ -217,6 +218,7 @@ sqlite.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_tktmsg_ticket ON ticket_messages(ticket_id);
+  CREATE INDEX IF NOT EXISTS idx_tktmsg_ws_ticket_created ON ticket_messages(workspace_id, ticket_id, created_at ASC);
 
   CREATE TABLE IF NOT EXISTS automation_rules (
     id TEXT PRIMARY KEY,
@@ -246,6 +248,7 @@ sqlite.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_autologs_ws ON automation_logs(workspace_id);
+  CREATE INDEX IF NOT EXISTS idx_autologs_ws_created ON automation_logs(workspace_id, created_at DESC);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_autologs_dedup ON automation_logs(workspace_id, rule_id, event_key) WHERE event_key IS NOT NULL;
 
   CREATE TABLE IF NOT EXISTS notifications (
@@ -258,6 +261,7 @@ sqlite.exec(`
     created_at TEXT NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_notif_ws ON notifications(workspace_id);
+  CREATE INDEX IF NOT EXISTS idx_notif_ws_created ON notifications(workspace_id, created_at DESC);
 
   CREATE TABLE IF NOT EXISTS audit_logs (
     id TEXT PRIMARY KEY,
@@ -281,7 +285,39 @@ sqlite.exec(`
     status TEXT NOT NULL DEFAULT 'new',
     created_at TEXT NOT NULL
   );
-`);
+`;
+
+function openAndInitDatabase(): DatabaseSync {
+  const tryOpen = () => {
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(SCHEMA_SQL);
+      return db;
+    } catch (err) {
+      try {
+        db.close();
+      } catch {}
+      throw err;
+    }
+  };
+  try {
+    return tryOpen();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes('malformed') || msg.includes('not a database')) {
+      for (const suffix of ['', '-wal', '-shm']) {
+        const target = `${dbPath}${suffix}`;
+        if (fs.existsSync(target)) {
+          fs.rmSync(target, { force: true });
+        }
+      }
+      return tryOpen();
+    }
+    throw err;
+  }
+}
+
+export const sqlite = openAndInitDatabase();
 
 export function makeId(prefix: string): string {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
@@ -304,11 +340,9 @@ export function createDefaultWorkspaceBundle(
   business: BusinessSettings;
   ai: AiAssistantConfig;
   widget: WidgetConfig;
-  subscription: SubscriptionRecord;
 } {
   const ts = nowIso();
   const widgetId = isDemo ? `demo_veloce_${workspaceId.slice(-6)}` : `sf_${crypto.randomBytes(6).toString('hex')}`;
-  const trialEnds = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
 
   const workspace: Workspace = {
     id: workspaceId,
@@ -346,8 +380,8 @@ export function createDefaultWorkspaceBundle(
     businessEmail: ownerEmail,
     country: 'United States',
     supportTopics: isDemo ? 'Order tracking, sizing guidance, warranty claims, returns and exchanges' : '',
-    productsServices: isDemo ? 'Aero Road Helmet ($189), Carbon Bottle Cage ($45), All-Weather Cycling Jacket ($220)' : '',
-    policies: isDemo ? '30-day unused return policy. Free standard shipping on orders over $100 (3-5 business days).' : '',
+    productsServices: isDemo ? 'Aero Road Helmet, Carbon Bottle Cage, All-Weather Cycling Jacket' : '',
+    policies: isDemo ? '30-day unused return policy. Free standard shipping on qualifying orders (3-5 business days).' : '',
     workingHours: isDemo ? 'Mon-Fri 9:00 AM - 6:00 PM EST' : '',
     contactInfo: ownerEmail,
     updatedAt: ts,
@@ -361,10 +395,10 @@ export function createDefaultWorkspaceBundle(
     welcomeMessage: `Hello! Welcome to ${name}. How can I assist you today?`,
     businessInstructions: isDemo
       ? 'Answer questions strictly using Veloce Commerce DEMO DATA policies and catalog. Offer human escalation for damaged items or custom bulk orders.'
-      : 'Answer customer questions accurately using the approved business knowledge base. Never guess prices, policies, or delivery dates.',
+      : 'Answer customer questions accurately using the approved business knowledge base. Never guess availability, policies, or delivery dates.',
     defaultLanguage: 'English',
     supportedLanguages: ['English', 'Spanish', 'French', 'German'],
-    escalationRules: 'Transfer to a human agent when the customer requests human help, reports billing disputes, or asks about topics not in the knowledge base.',
+    escalationRules: 'Transfer to a human agent when the customer requests human help, reports order disputes, or asks about topics not in the knowledge base.',
     responseLength: 'balanced',
     isPublished: true,
     updatedAt: ts,
@@ -384,18 +418,21 @@ export function createDefaultWorkspaceBundle(
     updatedAt: ts,
   };
 
-  const plan: PlanTier = isDemo ? 'professional' : 'starter';
-  const subscription: SubscriptionRecord = {
-    workspaceId,
-    plan,
-    status: 'trialing',
-    trialEndsAt: trialEnds,
-    monthlyConversationLimit: PLAN_CATALOG[plan].monthlyConversationLimit,
-    conversationsUsed: 0,
-    updatedAt: ts,
-  };
+  return { workspace, member, business, ai, widget };
+}
 
-  return { workspace, member, business, ai, widget, subscription };
+function runInTransaction<T>(fn: () => T): T {
+  sqlite.exec('BEGIN IMMEDIATE');
+  try {
+    const result = fn();
+    sqlite.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      sqlite.exec('ROLLBACK');
+    } catch {}
+    throw err;
+  }
 }
 
 export function upsertWorkspaceRuntime(payload: {
@@ -404,138 +441,302 @@ export function upsertWorkspaceRuntime(payload: {
   business: BusinessSettings;
   ai: AiAssistantConfig;
   widget: WidgetConfig;
-  subscription: SubscriptionRecord;
   knowledgeEntries?: KnowledgeEntry[];
   documents?: KnowledgeDocument[];
+  customers?: Customer[];
+  leads?: Lead[];
+  conversations?: Conversation[];
+  messages?: ChatMessage[];
+  tickets?: SupportTicket[];
+  ticketMessages?: TicketMessage[];
+  automationRules?: AutomationRule[];
 }): void {
-  const { workspace, business, ai, widget, subscription } = payload;
-  sqlite
-    .prepare(
-      `INSERT INTO workspaces (id, name, owner_id, widget_id, is_demo, onboarding_completed, onboarding_step, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         name = excluded.name,
-         widget_id = excluded.widget_id,
-         onboarding_completed = excluded.onboarding_completed,
-         onboarding_step = excluded.onboarding_step,
-         status = excluded.status,
-         updated_at = excluded.updated_at`,
-    )
-    .run(
-      workspace.id,
-      workspace.name,
-      workspace.ownerId,
-      workspace.widgetId,
-      workspace.isDemo ? 1 : 0,
-      workspace.onboardingCompleted ? 1 : 0,
-      workspace.onboardingStep,
-      workspace.status,
-      workspace.createdAt,
-      workspace.updatedAt,
-    );
-
-  sqlite
-    .prepare(
-      `INSERT INTO workspace_settings (workspace_id, business_json, ai_json, widget_json, subscription_json, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(workspace_id) DO UPDATE SET
-         business_json = excluded.business_json,
-         ai_json = excluded.ai_json,
-         widget_json = excluded.widget_json,
-         subscription_json = excluded.subscription_json,
-         updated_at = excluded.updated_at`,
-    )
-    .run(
-      workspace.id,
-      JSON.stringify(business),
-      JSON.stringify(ai),
-      JSON.stringify(widget),
-      JSON.stringify(subscription),
-      nowIso(),
-    );
-
-  if (payload.members) {
-    const upsertMember = sqlite.prepare(
-      `INSERT INTO workspace_members (workspace_id, uid, email, full_name, role, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(workspace_id, uid) DO UPDATE SET
-         email = excluded.email,
-         full_name = excluded.full_name,
-         role = excluded.role,
-         status = excluded.status,
-         updated_at = excluded.updated_at`,
-    );
-    for (const m of payload.members) {
-      upsertMember.run(
+  const { workspace, business, ai, widget } = payload;
+  runInTransaction(() => {
+    sqlite
+      .prepare(
+        `INSERT INTO workspaces (id, name, owner_id, widget_id, is_demo, onboarding_completed, onboarding_step, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           name = excluded.name,
+           widget_id = excluded.widget_id,
+           onboarding_completed = excluded.onboarding_completed,
+           onboarding_step = excluded.onboarding_step,
+           status = excluded.status,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
         workspace.id,
-        m.uid,
-        m.email.toLowerCase(),
-        m.fullName,
-        m.role,
-        m.status,
-        m.createdAt,
-        m.updatedAt,
+        workspace.name,
+        workspace.ownerId,
+        workspace.widgetId,
+        workspace.isDemo ? 1 : 0,
+        workspace.onboardingCompleted ? 1 : 0,
+        workspace.onboardingStep,
+        workspace.status,
+        workspace.createdAt,
+        workspace.updatedAt,
       );
-    }
-  }
 
-  if (payload.knowledgeEntries) {
-    sqlite.prepare(`DELETE FROM knowledge_entries WHERE workspace_id = ?`).run(workspace.id);
-    const insKb = sqlite.prepare(
-      `INSERT INTO knowledge_entries (id, workspace_id, title, category, content, status, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const kb of payload.knowledgeEntries) {
-      insKb.run(
-        kb.id,
+    sqlite
+      .prepare(
+        `INSERT INTO workspace_settings (workspace_id, business_json, ai_json, widget_json, subscription_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id) DO UPDATE SET
+           business_json = excluded.business_json,
+           ai_json = excluded.ai_json,
+           widget_json = excluded.widget_json,
+           subscription_json = excluded.subscription_json,
+           updated_at = excluded.updated_at`,
+      )
+      .run(
         workspace.id,
-        kb.title,
-        kb.category,
-        kb.content,
-        kb.status,
-        kb.createdBy ?? null,
-        kb.createdAt,
-        kb.updatedAt,
+        JSON.stringify(business),
+        JSON.stringify(ai),
+        JSON.stringify(widget),
+        '{}',
+        nowIso(),
       );
-    }
-  }
 
-  if (payload.documents) {
-    sqlite.prepare(`DELETE FROM knowledge_documents WHERE workspace_id = ?`).run(workspace.id);
-    const insDoc = sqlite.prepare(
-      `INSERT INTO knowledge_documents (id, workspace_id, file_name, mime_type, size_bytes, extracted_text, status, error_message, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    for (const doc of payload.documents) {
-      insDoc.run(
-        doc.id,
-        workspace.id,
-        doc.fileName,
-        doc.mimeType,
-        doc.sizeBytes,
-        doc.extractedText ?? null,
-        doc.status,
-        doc.errorMessage ?? null,
-        doc.createdAt,
+    if (payload.members) {
+      const upsertMember = sqlite.prepare(
+        `INSERT INTO workspace_members (workspace_id, uid, email, full_name, role, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(workspace_id, uid) DO UPDATE SET
+           email = excluded.email,
+           full_name = excluded.full_name,
+           role = excluded.role,
+           status = excluded.status,
+           updated_at = excluded.updated_at`,
       );
+      for (const m of payload.members) {
+        upsertMember.run(
+          workspace.id,
+          m.uid,
+          m.email.toLowerCase(),
+          m.fullName,
+          m.role,
+          m.status,
+          m.createdAt,
+          m.updatedAt,
+        );
+      }
     }
-  }
+
+    if (payload.knowledgeEntries) {
+      sqlite.prepare(`DELETE FROM knowledge_entries WHERE workspace_id = ?`).run(workspace.id);
+      const insKb = sqlite.prepare(
+        `INSERT INTO knowledge_entries (id, workspace_id, title, category, content, status, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const kb of payload.knowledgeEntries) {
+        insKb.run(
+          kb.id,
+          workspace.id,
+          kb.title,
+          kb.category,
+          kb.content,
+          kb.status,
+          kb.createdBy ?? null,
+          kb.createdAt,
+          kb.updatedAt,
+        );
+      }
+    }
+
+    if (payload.documents) {
+      sqlite.prepare(`DELETE FROM knowledge_documents WHERE workspace_id = ?`).run(workspace.id);
+      const insDoc = sqlite.prepare(
+        `INSERT INTO knowledge_documents (id, workspace_id, file_name, mime_type, size_bytes, extracted_text, status, error_message, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const doc of payload.documents) {
+        insDoc.run(
+          doc.id,
+          workspace.id,
+          doc.fileName,
+          doc.mimeType,
+          doc.sizeBytes,
+          doc.extractedText ?? null,
+          doc.status,
+          doc.errorMessage ?? null,
+          doc.createdAt,
+        );
+      }
+    }
+
+    if (payload.customers && payload.customers.length > 0) {
+      const insCust = sqlite.prepare(
+        `INSERT OR IGNORE INTO customers (id, workspace_id, name, email, phone, company, source, notes, total_conversations, first_interaction_at, last_interaction_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const c of payload.customers) {
+        insCust.run(
+          c.id,
+          workspace.id,
+          c.name,
+          c.email ?? null,
+          c.phone ?? null,
+          c.company ?? null,
+          c.source,
+          c.notes ?? null,
+          Number.isFinite(c.totalConversations) ? c.totalConversations : 1,
+          c.firstInteractionAt ?? c.createdAt,
+          c.lastInteractionAt ?? c.updatedAt,
+          c.createdAt,
+          c.updatedAt,
+        );
+      }
+    }
+
+    if (payload.leads && payload.leads.length > 0) {
+      const insLead = sqlite.prepare(
+        `INSERT OR IGNORE INTO leads (id, workspace_id, conversation_id, customer_id, name, email, phone, company, inquiry, product_interest, source, status, notes, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const l of payload.leads) {
+        insLead.run(
+          l.id,
+          workspace.id,
+          l.conversationId ?? null,
+          l.customerId ?? null,
+          l.name,
+          l.email ?? null,
+          l.phone ?? null,
+          l.company ?? null,
+          l.inquiry,
+          l.productInterest ?? null,
+          l.source,
+          l.status,
+          l.notes ?? null,
+          l.createdAt,
+          l.updatedAt,
+        );
+      }
+    }
+
+    if (payload.conversations && payload.conversations.length > 0) {
+      const insConv = sqlite.prepare(
+        `INSERT OR IGNORE INTO conversations (id, workspace_id, customer_id, customer_name, customer_email, channel, mode, status, assigned_agent_id, assigned_agent_name, last_message, language, first_response_ms, resolved_at, synced_to_client, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      );
+      for (const conv of payload.conversations) {
+        insConv.run(
+          conv.id,
+          workspace.id,
+          conv.customerId ?? null,
+          conv.customerName,
+          conv.customerEmail ?? null,
+          conv.channel,
+          conv.mode,
+          conv.status,
+          conv.assignedAgentId ?? null,
+          conv.assignedAgentName ?? null,
+          conv.lastMessage,
+          conv.language ?? 'English',
+          conv.firstResponseMs ?? null,
+          conv.resolvedAt ?? null,
+          conv.createdAt,
+          conv.updatedAt,
+        );
+      }
+    }
+
+    if (payload.messages && payload.messages.length > 0) {
+      const insMsg = sqlite.prepare(
+        `INSERT OR IGNORE INTO messages (id, conversation_id, workspace_id, sender_type, sender_name, content, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const msg of payload.messages) {
+        insMsg.run(
+          msg.id,
+          msg.conversationId,
+          workspace.id,
+          msg.senderType,
+          msg.senderName,
+          msg.content,
+          msg.createdAt,
+        );
+      }
+    }
+
+    if (payload.tickets && payload.tickets.length > 0) {
+      const insTicket = sqlite.prepare(
+        `INSERT OR IGNORE INTO support_tickets (id, workspace_id, ticket_number, conversation_id, customer_id, customer_name, customer_email, subject, description, priority, status, assigned_agent_id, assigned_agent_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const t of payload.tickets) {
+        insTicket.run(
+          t.id,
+          workspace.id,
+          t.ticketNumber,
+          t.conversationId ?? null,
+          t.customerId ?? null,
+          t.customerName,
+          t.customerEmail ?? null,
+          t.subject,
+          t.description,
+          t.priority,
+          t.status,
+          t.assignedAgentId ?? null,
+          t.assignedAgentName ?? null,
+          t.createdAt,
+          t.updatedAt,
+        );
+      }
+    }
+
+    if (payload.ticketMessages && payload.ticketMessages.length > 0) {
+      const insTktMsg = sqlite.prepare(
+        `INSERT OR IGNORE INTO ticket_messages (id, ticket_id, workspace_id, author_name, is_internal, content, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const tm of payload.ticketMessages) {
+        insTktMsg.run(
+          tm.id,
+          tm.ticketId,
+          workspace.id,
+          tm.authorName,
+          tm.isInternal ? 1 : 0,
+          tm.content,
+          tm.createdAt,
+        );
+      }
+    }
+
+    if (payload.automationRules && payload.automationRules.length > 0) {
+      const insRule = sqlite.prepare(
+        `INSERT OR IGNORE INTO automation_rules (id, workspace_id, name, trigger_event, condition_field, condition_operator, condition_value, action, action_target, enabled, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const r of payload.automationRules) {
+        insRule.run(
+          r.id,
+          workspace.id,
+          r.name,
+          r.trigger,
+          r.conditionField ?? null,
+          r.conditionOperator,
+          r.conditionValue ?? null,
+          r.action,
+          r.actionTarget ?? null,
+          r.enabled ? 1 : 0,
+          r.createdAt,
+          r.updatedAt,
+        );
+      }
+    }
+  });
 }
 
-export function getWorkspaceByWidgetId(widgetId: string): {
+function hydrateWorkspaceSettingsFromRow(row: Record<string, unknown>): {
   workspace: Workspace;
   business: BusinessSettings;
   ai: AiAssistantConfig;
   widget: WidgetConfig;
-  subscription: SubscriptionRecord;
   knowledgeEntries: KnowledgeEntry[];
   documents: KnowledgeDocument[];
 } | null {
-  const row = sqlite
-    .prepare(`SELECT * FROM workspaces WHERE widget_id = ? AND status = 'active'`)
-    .get(widgetId) as Record<string, unknown> | undefined;
-  if (!row) return null;
-
   const wsId = String(row.id);
   const settingsRow = sqlite
     .prepare(`SELECT * FROM workspace_settings WHERE workspace_id = ?`)
@@ -566,7 +767,6 @@ export function getWorkspaceByWidgetId(widgetId: string): {
     business: JSON.parse(settingsRow.business_json) as BusinessSettings,
     ai: JSON.parse(settingsRow.ai_json) as AiAssistantConfig,
     widget: JSON.parse(settingsRow.widget_json) as WidgetConfig,
-    subscription: JSON.parse(settingsRow.subscription_json) as SubscriptionRecord,
     knowledgeEntries: kbRows.map((k) => ({
       id: String(k.id),
       workspaceId: String(k.workspace_id),
@@ -592,20 +792,20 @@ export function getWorkspaceByWidgetId(widgetId: string): {
   };
 }
 
-export function getWorkspaceSettingsBundle(workspaceId: string): {
-  workspace: Workspace;
-  business: BusinessSettings;
-  ai: AiAssistantConfig;
-  widget: WidgetConfig;
-  subscription: SubscriptionRecord;
-  knowledgeEntries: KnowledgeEntry[];
-  documents: KnowledgeDocument[];
-} | null {
+export function getWorkspaceByWidgetId(widgetId: string) {
   const row = sqlite
-    .prepare(`SELECT * FROM workspaces WHERE id = ?`)
+    .prepare(`SELECT * FROM workspaces WHERE widget_id = ? AND status = 'active'`)
+    .get(widgetId) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return hydrateWorkspaceSettingsFromRow(row);
+}
+
+export function getWorkspaceSettingsBundle(workspaceId: string) {
+  const row = sqlite
+    .prepare(`SELECT * FROM workspaces WHERE id = ? AND status = 'active'`)
     .get(workspaceId) as Record<string, unknown> | undefined;
   if (!row) return null;
-  return getWorkspaceByWidgetId(String(row.widget_id));
+  return hydrateWorkspaceSettingsFromRow(row);
 }
 
 export function upsertCustomer(
@@ -771,7 +971,6 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
   business: BusinessSettings;
   ai: AiAssistantConfig;
   widget: WidgetConfig;
-  subscription: SubscriptionRecord;
   knowledgeEntries: KnowledgeEntry[];
   customers: Customer[];
   conversations: Conversation[];
@@ -803,7 +1002,7 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
       workspaceId: wsId,
       title: 'DEMO DATA: Shipping & Delivery Times',
       category: 'Shipping Policies',
-      content: 'Orders over $100 qualify for free standard shipping (3–5 business days within the US, UK, Canada, and Australia). Express 2-day shipping is $18 flat rate.',
+      content: 'Qualifying cycling gear orders ship via standard ground courier (3–5 business days within the US, UK, Canada, and Australia). Express 2-day shipping is available at checkout.',
       status: 'published',
       createdBy: ownerId,
       createdAt: earlier3,
@@ -823,9 +1022,9 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
     {
       id: makeId('kb'),
       workspaceId: wsId,
-      title: 'DEMO DATA: Aero Road Helmet Specifications & Pricing',
+      title: 'DEMO DATA: Aero Road Helmet Specifications',
       category: 'Products',
-      content: 'The Veloce Aero Road Helmet is $189, weighs 235g, features MIPS impact protection, and comes in sizes S (51-55cm), M (55-59cm), and L (59-62cm).',
+      content: 'The Veloce Aero Road Helmet weighs 235g, features MIPS impact protection, and comes in sizes S (51-55cm), M (55-59cm), and L (59-62cm).',
       status: 'published',
       createdBy: ownerId,
       createdAt: earlier3,
@@ -834,9 +1033,9 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
     {
       id: makeId('kb'),
       workspaceId: wsId,
-      title: 'DEMO DATA: Fleet & Team Bulk Pricing',
-      category: 'Pricing',
-      content: 'Cycling clubs and corporate fleets ordering 10+ helmets receive a 15% volume discount. Contact our sales team with your email and estimated quantity for a custom quote.',
+      title: 'DEMO DATA: Fleet & Team Bulk Orders',
+      category: 'Catalog & Quotes',
+      content: 'Cycling clubs and corporate fleets ordering 10+ helmets qualify for dedicated fleet fulfillment and custom team colorways. Share your email and estimated quantity for a custom quote.',
       status: 'published',
       createdBy: ownerId,
       createdAt: earlier3,
@@ -931,7 +1130,7 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
       workspaceId: wsId,
       senderType: 'customer',
       senderName: cust1.name,
-      content: 'Hi, do you offer group discounts if our club orders 15 Aero Road Helmets?',
+      content: 'Hi, do you offer fleet fulfillment if our club orders 15 Aero Road Helmets?',
       createdAt: earlier1,
     },
     {
@@ -940,7 +1139,7 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
       workspaceId: wsId,
       senderType: 'ai',
       senderName: bundle.ai.assistantName,
-      content: 'Yes! Cycling clubs ordering 10 or more Aero Road Helmets ($189 list price) qualify for a 15% volume discount. Would you like me to prepare a lead inquiry for our team to send a custom quote?',
+      content: 'Yes! Cycling clubs ordering 10 or more Aero Road Helmets qualify for dedicated fleet fulfillment and custom team colorways. Would you like me to prepare a lead inquiry for our team to send a custom quote?',
       createdAt: earlier1,
     },
     {
@@ -976,7 +1175,7 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
       workspaceId: wsId,
       senderType: 'customer',
       senderName: 'Sophie Laurent (DEMO DATA)',
-      content: 'Bonjour, combien coûte la livraison standard pour une commande de $150 ?',
+      content: 'Bonjour, quels sont les délais de livraison standard pour ma commande ?',
       createdAt: earlier3,
     },
     {
@@ -985,7 +1184,7 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
       workspaceId: wsId,
       senderType: 'ai',
       senderName: bundle.ai.assistantName,
-      content: 'Bonjour ! Les commandes de plus de $100 bénéficient de la livraison standard gratuite (3 à 5 jours ouvrés).',
+      content: 'Bonjour ! Les commandes éligibles sont expédiées par transporteur standard sous 3 à 5 jours ouvrés, avec option express en 2 jours.',
       createdAt: earlier3,
     },
   ];
@@ -1000,7 +1199,7 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
       email: cust1.email,
       phone: cust1.phone,
       company: cust1.company,
-      inquiry: 'Bulk quote request for 15 Medium Aero Road Helmets (15% club discount).',
+      inquiry: 'Bulk quote request for 15 Medium Aero Road Helmets (fleet fulfillment program).',
       productInterest: 'Aero Road Helmet',
       source: 'AI Chat Capture',
       status: 'Qualified',
@@ -1125,8 +1324,6 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
     },
   ];
 
-  bundle.subscription.conversationsUsed = 3;
-
   return {
     ...bundle,
     knowledgeEntries,
@@ -1143,100 +1340,147 @@ export function generateDemoWorkspaceData(ownerId: string, ownerEmail: string, o
 }
 
 export function saveDemoWorkspaceToSqlite(data: ReturnType<typeof generateDemoWorkspaceData>): void {
-  sqlite.prepare(`DELETE FROM workspaces WHERE id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM workspace_members WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM workspace_settings WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM knowledge_entries WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM customers WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM conversations WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM messages WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM leads WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM support_tickets WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM ticket_messages WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM automation_rules WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM automation_logs WHERE workspace_id = ?`).run(data.workspace.id);
-  sqlite.prepare(`DELETE FROM notifications WHERE workspace_id = ?`).run(data.workspace.id);
+  runInTransaction(() => {
+    sqlite.prepare(`DELETE FROM workspaces WHERE id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM workspace_members WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM workspace_settings WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM knowledge_entries WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM knowledge_documents WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM customers WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM conversations WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM messages WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM leads WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM support_tickets WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM ticket_messages WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM automation_rules WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM automation_logs WHERE workspace_id = ?`).run(data.workspace.id);
+    sqlite.prepare(`DELETE FROM notifications WHERE workspace_id = ?`).run(data.workspace.id);
 
-  upsertWorkspaceRuntime({
-    workspace: data.workspace,
-    members: [data.member],
-    business: data.business,
-    ai: data.ai,
-    widget: data.widget,
-    subscription: data.subscription,
-    knowledgeEntries: data.knowledgeEntries,
-    documents: [],
+    sqlite
+      .prepare(
+        `INSERT INTO workspaces (id, name, owner_id, widget_id, is_demo, onboarding_completed, onboarding_step, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        data.workspace.id,
+        data.workspace.name,
+        data.workspace.ownerId,
+        data.workspace.widgetId,
+        1,
+        data.workspace.onboardingCompleted ? 1 : 0,
+        data.workspace.onboardingStep,
+        data.workspace.status,
+        data.workspace.createdAt,
+        data.workspace.updatedAt,
+      );
+
+    sqlite
+      .prepare(
+        `INSERT INTO workspace_settings (workspace_id, business_json, ai_json, widget_json, subscription_json, updated_at)
+         VALUES (?, ?, ?, ?, '{}', ?)`,
+      )
+      .run(
+        data.workspace.id,
+        JSON.stringify(data.business),
+        JSON.stringify(data.ai),
+        JSON.stringify(data.widget),
+        nowIso(),
+      );
+
+    sqlite
+      .prepare(
+        `INSERT INTO workspace_members (workspace_id, uid, email, full_name, role, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        data.workspace.id,
+        data.member.uid,
+        data.member.email.toLowerCase(),
+        data.member.fullName,
+        data.member.role,
+        data.member.status,
+        data.member.createdAt,
+        data.member.updatedAt,
+      );
+
+    const insKb = sqlite.prepare(
+      `INSERT INTO knowledge_entries (id, workspace_id, title, category, content, status, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const kb of data.knowledgeEntries) {
+      insKb.run(kb.id, data.workspace.id, kb.title, kb.category, kb.content, kb.status, kb.createdBy ?? null, kb.createdAt, kb.updatedAt);
+    }
+
+    const insCust = sqlite.prepare(
+      `INSERT INTO customers (id, workspace_id, name, email, phone, company, source, notes, total_conversations, first_interaction_at, last_interaction_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const c of data.customers) {
+      insCust.run(c.id, c.workspaceId, c.name, c.email ?? null, c.phone ?? null, c.company ?? null, c.source, c.notes ?? null, c.totalConversations, c.firstInteractionAt ?? null, c.lastInteractionAt ?? null, c.createdAt, c.updatedAt);
+    }
+
+    const insConv = sqlite.prepare(
+      `INSERT INTO conversations (id, workspace_id, customer_id, customer_name, customer_email, channel, mode, status, assigned_agent_id, assigned_agent_name, last_message, language, first_response_ms, resolved_at, synced_to_client, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    );
+    for (const cv of data.conversations) {
+      insConv.run(cv.id, cv.workspaceId, cv.customerId ?? null, cv.customerName, cv.customerEmail ?? null, cv.channel, cv.mode, cv.status, cv.assignedAgentId ?? null, cv.assignedAgentName ?? null, cv.lastMessage, cv.language ?? 'English', cv.firstResponseMs ?? null, cv.resolvedAt ?? null, cv.createdAt, cv.updatedAt);
+    }
+
+    const insMsg = sqlite.prepare(
+      `INSERT INTO messages (id, conversation_id, workspace_id, sender_type, sender_name, content, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const m of data.messages) {
+      insMsg.run(m.id, m.conversationId, m.workspaceId, m.senderType, m.senderName, m.content, m.createdAt);
+    }
+
+    const insLead = sqlite.prepare(
+      `INSERT INTO leads (id, workspace_id, conversation_id, customer_id, name, email, phone, company, inquiry, product_interest, source, status, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const l of data.leads) {
+      insLead.run(l.id, l.workspaceId, l.conversationId ?? null, l.customerId ?? null, l.name, l.email ?? null, l.phone ?? null, l.company ?? null, l.inquiry, l.productInterest ?? null, l.source, l.status, l.notes ?? null, l.createdAt, l.updatedAt);
+    }
+
+    const insTkt = sqlite.prepare(
+      `INSERT INTO support_tickets (id, workspace_id, ticket_number, conversation_id, customer_id, customer_name, customer_email, subject, description, priority, status, assigned_agent_id, assigned_agent_name, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const t of data.tickets) {
+      insTkt.run(t.id, t.workspaceId, t.ticketNumber, t.conversationId ?? null, t.customerId ?? null, t.customerName, t.customerEmail ?? null, t.subject, t.description, t.priority, t.status, t.assignedAgentId ?? null, t.assignedAgentName ?? null, t.createdAt, t.updatedAt);
+    }
+
+    const insTmsg = sqlite.prepare(
+      `INSERT INTO ticket_messages (id, ticket_id, workspace_id, author_name, is_internal, content, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const tm of data.ticketMessages) {
+      insTmsg.run(tm.id, tm.ticketId, tm.workspaceId, tm.authorName, tm.isInternal ? 1 : 0, tm.content, tm.createdAt);
+    }
+
+    const insRule = sqlite.prepare(
+      `INSERT INTO automation_rules (id, workspace_id, name, trigger_event, condition_field, condition_operator, condition_value, action, action_target, enabled, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const r of data.automationRules) {
+      insRule.run(r.id, r.workspaceId, r.name, r.trigger, r.conditionField ?? null, r.conditionOperator, r.conditionValue ?? null, r.action, r.actionTarget ?? null, r.enabled ? 1 : 0, r.createdAt, r.updatedAt);
+    }
+
+    const insLog = sqlite.prepare(
+      `INSERT INTO automation_logs (id, workspace_id, rule_id, rule_name, trigger_event, event_key, status, detail, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const al of data.automationLogs) {
+      insLog.run(al.id, al.workspaceId, al.ruleId, al.ruleName, al.triggerEvent, al.eventKey ?? null, al.status, al.detail, al.createdAt);
+    }
+
+    const insNotif = sqlite.prepare(
+      `INSERT INTO notifications (id, workspace_id, type, title, body, read, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const n of data.notifications) {
+      insNotif.run(n.id, n.workspaceId, n.type, n.title, n.body, n.read ? 1 : 0, n.createdAt);
+    }
   });
-
-  const insCust = sqlite.prepare(
-    `INSERT INTO customers (id, workspace_id, name, email, phone, company, source, notes, total_conversations, first_interaction_at, last_interaction_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const c of data.customers) {
-    insCust.run(c.id, c.workspaceId, c.name, c.email ?? null, c.phone ?? null, c.company ?? null, c.source, c.notes ?? null, c.totalConversations, c.firstInteractionAt ?? null, c.lastInteractionAt ?? null, c.createdAt, c.updatedAt);
-  }
-
-  const insConv = sqlite.prepare(
-    `INSERT INTO conversations (id, workspace_id, customer_id, customer_name, customer_email, channel, mode, status, assigned_agent_id, assigned_agent_name, last_message, language, first_response_ms, resolved_at, synced_to_client, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-  );
-  for (const cv of data.conversations) {
-    insConv.run(cv.id, cv.workspaceId, cv.customerId ?? null, cv.customerName, cv.customerEmail ?? null, cv.channel, cv.mode, cv.status, cv.assignedAgentId ?? null, cv.assignedAgentName ?? null, cv.lastMessage, cv.language ?? 'English', cv.firstResponseMs ?? null, cv.resolvedAt ?? null, cv.createdAt, cv.updatedAt);
-  }
-
-  const insMsg = sqlite.prepare(
-    `INSERT INTO messages (id, conversation_id, workspace_id, sender_type, sender_name, content, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const m of data.messages) {
-    insMsg.run(m.id, m.conversationId, m.workspaceId, m.senderType, m.senderName, m.content, m.createdAt);
-  }
-
-  const insLead = sqlite.prepare(
-    `INSERT INTO leads (id, workspace_id, conversation_id, customer_id, name, email, phone, company, inquiry, product_interest, source, status, notes, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const l of data.leads) {
-    insLead.run(l.id, l.workspaceId, l.conversationId ?? null, l.customerId ?? null, l.name, l.email ?? null, l.phone ?? null, l.company ?? null, l.inquiry, l.productInterest ?? null, l.source, l.status, l.notes ?? null, l.createdAt, l.updatedAt);
-  }
-
-  const insTkt = sqlite.prepare(
-    `INSERT INTO support_tickets (id, workspace_id, ticket_number, conversation_id, customer_id, customer_name, customer_email, subject, description, priority, status, assigned_agent_id, assigned_agent_name, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const t of data.tickets) {
-    insTkt.run(t.id, t.workspaceId, t.ticketNumber, t.conversationId ?? null, t.customerId ?? null, t.customerName, t.customerEmail ?? null, t.subject, t.description, t.priority, t.status, t.assignedAgentId ?? null, t.assignedAgentName ?? null, t.createdAt, t.updatedAt);
-  }
-
-  const insTmsg = sqlite.prepare(
-    `INSERT INTO ticket_messages (id, ticket_id, workspace_id, author_name, is_internal, content, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const tm of data.ticketMessages) {
-    insTmsg.run(tm.id, tm.ticketId, tm.workspaceId, tm.authorName, tm.isInternal ? 1 : 0, tm.content, tm.createdAt);
-  }
-
-  const insRule = sqlite.prepare(
-    `INSERT INTO automation_rules (id, workspace_id, name, trigger_event, condition_field, condition_operator, condition_value, action, action_target, enabled, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const r of data.automationRules) {
-    insRule.run(r.id, r.workspaceId, r.name, r.trigger, r.conditionField ?? null, r.conditionOperator, r.conditionValue ?? null, r.action, r.actionTarget ?? null, r.enabled ? 1 : 0, r.createdAt, r.updatedAt);
-  }
-
-  const insLog = sqlite.prepare(
-    `INSERT INTO automation_logs (id, workspace_id, rule_id, rule_name, trigger_event, event_key, status, detail, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const al of data.automationLogs) {
-    insLog.run(al.id, al.workspaceId, al.ruleId, al.ruleName, al.triggerEvent, al.eventKey ?? null, al.status, al.detail, al.createdAt);
-  }
-
-  const insNotif = sqlite.prepare(
-    `INSERT INTO notifications (id, workspace_id, type, title, body, read, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
-  );
-  for (const n of data.notifications) {
-    insNotif.run(n.id, n.workspaceId, n.type, n.title, n.body, n.read ? 1 : 0, n.createdAt);
-  }
 }
